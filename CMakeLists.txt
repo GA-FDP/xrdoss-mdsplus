@@ -333,4 +333,9 @@ if(BUILD_TESTS)
     add_executable(test_pelicanpath tests/test_pelicanpath.cpp src/PelicanPath.cc)
     target_include_directories(test_pelicanpath PRIVATE src ${DOCTEST_INCLUDE_DIR})
     add_test(NAME pelicanpath COMMAND test_pelicanpath)
+
+    add_executable(test_mdsioserver tests/test_mdsioserver.cpp
+                   src/MdsioServer.cc src/PelicanPath.cc)
+    target_include_directories(test_mdsioserver PRIVATE src ${DOCTEST_INCLUDE_DIR})
+    add_test(NAME mdsioserver COMMAND test_mdsioserver)
 endif()
