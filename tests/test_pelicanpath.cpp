@@ -13,6 +13,7 @@ TEST_CASE("tree file names follow treeshr's generate_fullpath") {
     CHECK(TreeFileName("d3d", -1, kTreeFile) == "d3d_model.tree");
     CHECK(TreeFileName("d3d", 0, kTreeFile) == "d3d_model.tree");
     CHECK(TreeFileName("d3d", 42, 4) == "");
+    CHECK(TreeFileName("d3d", 42, 0) == "");
 }
 
 TEST_CASE("alternatives split on '|' and drop blanks") {
@@ -62,4 +63,18 @@ TEST_CASE("a remembered index beyond the list is ignored") {
     const std::vector<size_t> v = o.Order("d3d", 2);
     REQUIRE(v.size() == 2);
     CHECK(v[0] == 0);
+}
+
+TEST_CASE("a tree's out-of-range history falls back to the overall winner") {
+    AlternativeOrder o;
+    o.Hit("d3d", 5);
+    o.Hit("efit01", 1);
+    const std::vector<size_t> v = o.Order("d3d", 2);
+    REQUIRE(v.size() == 2);
+    CHECK(v[0] == 1);
+    CHECK(v[1] == 0);
+}
+
+TEST_CASE("no alternatives, no order") {
+    CHECK(AlternativeOrder().Order("d3d", 0).empty());
 }
