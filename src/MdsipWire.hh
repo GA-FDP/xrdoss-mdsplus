@@ -5,6 +5,7 @@
 // itself. Field layout mirrors MsgHdr (mdstcpip/mdsip.h); MDS_IO argument
 // offsets mirror mdsio_t (mdstcpip/mdsIo.h).
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -29,6 +30,9 @@ struct Header {
     int32_t dims[8];
 };
 static_assert(sizeof(Header) == 48, "MsgHdr is 48 bytes");
+static_assert(offsetof(Header, length) == 8, "MsgHdr.length at 8");
+static_assert(offsetof(Header, nargs) == 10, "MsgHdr.nargs at 10");
+static_assert(offsetof(Header, dims) == 16, "MsgHdr.dims at 16");
 
 enum Op : uint8_t {
     kOpen = 1, kClose = 2, kLseek = 3, kRead = 4, kWrite = 5, kLock = 6,
@@ -44,18 +48,22 @@ const int32_t kWriteFlags = 0x1 | 0x2 | 0x40 | 0x80 | 0x200;  // WRONLY RDWR CRE
 
 inline bool Parse(const std::string &msg, Header &h, std::string &body) {
     if (msg.size() < sizeof(Header)) return false;
-    std::memcpy(&h, msg.data(), sizeof(Header));
-    if (h.msglen < static_cast<int32_t>(sizeof(Header)) ||
-        static_cast<size_t>(h.msglen) > msg.size())
+    Header tmp;
+    std::memcpy(&tmp, msg.data(), sizeof(Header));
+    if (tmp.msglen < static_cast<int32_t>(sizeof(Header)) ||
+        static_cast<size_t>(tmp.msglen) > msg.size())
         return false;
-    body.assign(msg, sizeof(Header), h.msglen - sizeof(Header));
+    h = tmp;
+    body.assign(msg, sizeof(Header), tmp.msglen - sizeof(Header));
     return true;
 }
 
 template <typename T>
 T Arg(const Header &h, size_t offset) {
-    T v;
-    std::memcpy(&v, reinterpret_cast<const char *>(h.dims) + offset, sizeof(T));
+    static_assert(sizeof(T) <= sizeof(Header::dims), "argument wider than dims");
+    T v = T();
+    if (offset + sizeof(T) <= sizeof(h.dims))
+        std::memcpy(&v, reinterpret_cast<const char *>(h.dims) + offset, sizeof(T));
     return v;
 }
 
@@ -119,9 +127,9 @@ inline std::string Request(uint8_t op, const void *args, size_t args_len,
     h.descriptor_idx = op;
     h.message_id = message_id;
     h.client_type = static_cast<int8_t>(client_type);
-    h.ndims = static_cast<uint8_t>(args_len / 4);
-    if (args_len)
-        std::memcpy(h.dims, args, args_len < sizeof h.dims ? args_len : sizeof h.dims);
+    const size_t n = args_len < sizeof h.dims ? args_len : sizeof h.dims;
+    h.ndims = static_cast<uint8_t>(n / 4);
+    if (n) std::memcpy(h.dims, args, n);
     std::string out(reinterpret_cast<const char *>(&h), sizeof h);
     out += body;
     return out;

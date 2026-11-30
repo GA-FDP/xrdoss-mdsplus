@@ -73,3 +73,30 @@ TEST_CASE("scalar replies carry their value") {
     CHECK(rep.status == 3);
     CHECK(rep.dtype == kDtypeL);
 }
+
+TEST_CASE("Arg reads an unaligned int64 and refuses to read past dims") {
+    char args[20];
+    const uint32_t len = 0;
+    const int32_t fd = 3, whence = 2;
+    const int64_t off = 0x0102030405060708LL;
+    std::memcpy(args, &len, 4);
+    std::memcpy(args + 4, &fd, 4);
+    std::memcpy(args + 8, &off, 8);
+    std::memcpy(args + 16, &whence, 4);
+    Header h;
+    std::string body;
+    REQUIRE(Parse(Request(kLseek, args, 20, ""), h, body));
+    CHECK(Arg<int64_t>(h, 8) == 0x0102030405060708LL);
+    CHECK(Arg<int32_t>(h, 16) == 2);
+    CHECK(Arg<int64_t>(h, 28) == 0);
+}
+
+TEST_CASE("Parse leaves its outputs alone on failure") {
+    Header h;
+    std::memset(&h, 0, sizeof h);
+    h.status = 77;
+    std::string body = "keep";
+    CHECK_FALSE(Parse(std::string(10, '\0'), h, body));
+    CHECK(body == "keep");
+    CHECK(h.status == 77);
+}
