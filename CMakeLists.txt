@@ -329,4 +329,8 @@ if(BUILD_TESTS)
     add_executable(test_mdsipwire tests/test_mdsipwire.cpp)
     target_include_directories(test_mdsipwire PRIVATE src ${DOCTEST_INCLUDE_DIR})
     add_test(NAME mdsipwire COMMAND test_mdsipwire)
+
+    add_executable(test_pelicanpath tests/test_pelicanpath.cpp src/PelicanPath.cc)
+    target_include_directories(test_pelicanpath PRIVATE src ${DOCTEST_INCLUDE_DIR})
+    add_test(NAME pelicanpath COMMAND test_pelicanpath)
 endif()
