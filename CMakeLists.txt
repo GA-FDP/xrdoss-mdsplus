@@ -325,4 +325,8 @@ if(BUILD_TESTS)
     target_include_directories(test_httptunnel PRIVATE src ${DOCTEST_INCLUDE_DIR})
     target_link_libraries(test_httptunnel CURL::libcurl)
     add_test(NAME httptunnel COMMAND test_httptunnel)
+
+    add_executable(test_mdsipwire tests/test_mdsipwire.cpp)
+    target_include_directories(test_mdsipwire PRIVATE src ${DOCTEST_INCLUDE_DIR})
+    add_test(NAME mdsipwire COMMAND test_mdsipwire)
 endif()
