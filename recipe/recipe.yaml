@@ -8,8 +8,8 @@
 #
 #   mdsip-pelican  a second CLIENT transport. MDSplus thick-client file I/O
 #                  from Pelican over HTTPS (pelican://<fed>::/path). Needs
-#                  MDSplus and curl; no XRootD. Replaces the patched treeshr in
-#                  mdsplus-xrdcl.
+#                  MDSplus and curl; no XRootD. Replaces the patched treeshr of
+#                  the retired mdsplus-xrdcl fork.
 #
 #   xrdhttp-mdsip  the SERVER half. Origin administrators only.
 #                  Needs XRootD; deliberately no MDSplus -- the relay speaks
@@ -45,12 +45,8 @@ outputs:
         - cmake
         - make
       host:
-        # Two variants are built, one against each MDSplus provider. They are
-        # the same binary; only the metadata differs. conda-forge's `mdsplus`
-        # and ga-fdp's `mdsplus-xrdcl` both install libMdsIpShr.so to the same
-        # path, so they cannot coexist -- and an fdp-core environment has the
-        # fork while a standalone user has the stock package. A variant per
-        # provider lets the solver pick, instead of forcing one on everybody.
+        # conda-forge's stock `mdsplus`, via the single-valued `mdsplus_impl`
+        # in conda_build_config.yaml.
         - ${{ mdsplus_impl }}
         - libcurl
       run:

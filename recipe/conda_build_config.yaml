@@ -1,12 +1,12 @@
-# One variant per MDSplus provider. See the comment on the host requirements in
-# recipe.yaml: the two packages install the same files and so cannot coexist,
-# and both are in use -- fdp-core blesses mdsplus-xrdcl, while a standalone
-# client has conda-forge's mdsplus.
+# One MDSplus provider: conda-forge's stock `mdsplus`. The mdsplus-xrdcl
+# variant was dropped when fdp-core moved to stock mdsplus (see the
+# retire-mdsplus-xrdcl spec). The `mdsplus_impl` key stays, with one value, so
+# the recipe text is unchanged.
 #
-# Only the mdsip-fdp and mdsip-pelican outputs reference this, so xrdhttp-mdsip builds once.
+# Only the mdsip-fdp and mdsip-pelican outputs reference this; xrdhttp-mdsip
+# links no MDSplus at all.
 mdsplus_impl:
   - mdsplus
-  - mdsplus-xrdcl
 
 # Match the rest of the FDP stack: built against a glibc old enough for the
 # RHEL 8 machines these run on.
