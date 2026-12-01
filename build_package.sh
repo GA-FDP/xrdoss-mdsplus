@@ -57,7 +57,7 @@ mkdir -p "$OUTPUT_DIR"
 
 echo "building version ${PKG_VERSION} -> ${OUTPUT_DIR}"
 
-# Siblings (mdsplus-xrdcl) live in ga-fdp/label/staging until a bless
+# Sibling ga-fdp packages live in ga-fdp/label/staging until a bless
 # promotes them, so CI adds that channel.
 CHANNEL_FLAGS="--channel ga-fdp --channel conda-forge"
 if [ -n "${EXTRA_CHANNEL:-}" ]; then

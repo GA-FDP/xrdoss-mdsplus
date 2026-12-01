@@ -44,8 +44,9 @@ jobs:
     if: "!startsWith(github.ref, 'refs/tags/release-')"
     needs: test
     # osx-arm64 builds natively on macOS: a cross-build from Linux would need
-    # Apple's SDK, whose license limits it to Apple hardware. Only mdsip-fdp
-    # builds there; the relay is origin-side and skips osx.
+    # Apple's SDK, whose license limits it to Apple hardware. Only the
+    # clients (mdsip-fdp, mdsip-pelican) build there; the relay is origin-side
+    # and skips osx.
     strategy:
       fail-fast: false
       matrix:
@@ -78,7 +79,8 @@ jobs:
           # resolution half, which is what packaging can actually break, still
           # runs.
           BEARER_TOKEN: ${{ secrets.BEARER_TOKEN }}
-          # mdsplus-xrdcl lives in staging until a bless promotes it.
+          # Sibling ga-fdp packages live in staging until a bless promotes
+          # them.
           EXTRA_CHANNEL: ga-fdp/label/staging
         run: |
           pixi global install rattler-build
@@ -125,7 +127,7 @@ jobs:
           ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_API_TOKEN }}
         run: |
           VERSION="${GITHUB_REF#refs/tags/staging-}"
-          for pkg in mdsip-fdp xrdhttp-mdsip; do
+          for pkg in mdsip-fdp mdsip-pelican xrdhttp-mdsip; do
             python .github/scripts/channel_tools.py retire \
               "${pkg}" "${VERSION}" "${RUNNER_TEMP}/attic"
           done
@@ -156,6 +158,6 @@ jobs:
           VERSION="${GITHUB_REF#refs/tags/release-}"
           # NOT `anaconda move`: it ignores the version and moves everything
           # in the source label. See fdp-core spec section 4.2.
-          for pkg in mdsip-fdp xrdhttp-mdsip; do
+          for pkg in mdsip-fdp mdsip-pelican xrdhttp-mdsip; do
             python .github/scripts/channel_tools.py promote "${pkg}" "${VERSION}"
           done

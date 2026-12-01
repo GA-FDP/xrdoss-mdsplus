@@ -65,22 +65,21 @@ Switching just that one over would leave the clone in place for the other two
 and split the provenance across two mechanisms, so the source build remains the
 supported path until the image and profile are packaged too.
 
-## Why two MDSplus variants
+## One MDSplus variant
 
-`mdsip-fdp` is built twice, once against conda-forge's `mdsplus` and once
-against ga-fdp's `mdsplus-xrdcl`, selected by `mdsplus_impl` in
+`mdsip-fdp` and `mdsip-pelican` build against conda-forge's stock `mdsplus`,
+named through the single-valued `mdsplus_impl` key in
 `recipe/conda_build_config.yaml`.
 
-The two MDSplus packages install the same files, so they cannot coexist — and
-both are genuinely in use. `fdp-core` blesses `mdsplus-xrdcl`, because tree
-files are read over Pelican there; a standalone client that only wants the
-`fdp://` transport has no reason to want the fork, and pulling it in would drag
-`libfdpio2` → `xrootd` → `xrdcl-pelican-fdp` behind it. A variant per provider
-lets the solver pick rather than forcing one on everyone.
+Until 0.5.1 there were two variants, one against stock `mdsplus` and one
+against ga-fdp's `mdsplus-xrdcl` fork: the two install the same files, cannot
+coexist, and `fdp-core` blessed the fork. When `fdp-core` moved to stock
+`mdsplus` (with `mdsip-pelican` in place of the fork's patched treeshr), the
+fork variant was dropped. The key stays so the recipe text is unchanged and a
+second provider could be added back without touching it.
 
-The two builds produce the same binary; only the metadata differs. The `-5`
-XRootD plugin does not reference the variable, so it builds once — three build
-configurations, not four.
+The XRootD relay does not reference the variable, so each platform builds one
+configuration per output.
 
 ## What the tests check
 
@@ -133,8 +132,8 @@ behaviour.
 
 Releases are cut by tagging `release-X.Y.Z` — CI builds and uploads to `ga-fdp`
 only for those tags. Note that the build string carries the variant hash, so it
-must not be overridden in the recipe; doing so would give both `mdsplus_impl`
-variants the same filename.
+must not be overridden in the recipe; with more than one `mdsplus_impl` value,
+doing so would give the variants the same filename.
 
 ## Independent builds
 
