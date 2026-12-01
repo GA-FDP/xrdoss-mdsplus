@@ -27,8 +27,8 @@ class MdsioServer {
 public:
     explicit MdsioServer(FileSource &source);
 
-    // Replies carry int32 lengths; 1 GiB is far above any MDSplus record.
-    static const uint32_t kMaxRead = 1u << 30;
+    // Replies carry int32 lengths; 256 MiB matches the block-cache cap and is far above any MDSplus record.
+    static const uint32_t kMaxRead = 1u << 28;
 
     // One complete mdsip message in, one reply out. False means the
     // connection must fail; LastError() says why.

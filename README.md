@@ -365,7 +365,11 @@ range reads through the federation's director and an OSDF cache.
   the last open tree closes. toksearch keeps trees open per process, so
   pipelines stay warm; a script that opens and closes trees one at a time
   starts cold each time.
-- The token is `$BEARER_TOKEN`, or `~/.fdp/token`; it is re-read after a 401.
+- The token is `$BEARER_TOKEN`, else `~/.fdp/token`. After a 401 it is looked
+  up again, which picks up a refreshed `~/.fdp/token`; `$BEARER_TOKEN` cannot
+  change inside a running process, so a job that outlives its token (24 h OAuth
+  tokens) must be restarted.
+- `FDP_TUNNEL_CAINFO` points at a CA bundle, as for the fdp:// transport.
 - Read-only: opening for edit or create fails.
 - Nodes whose TDI calls `PTDATA2` need ptdata's TDI functions on `MDS_PATH`,
   because thick-client TDI runs here, not on a server. `fdp://` evaluates them

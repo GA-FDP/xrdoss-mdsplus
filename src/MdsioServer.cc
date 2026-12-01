@@ -1,7 +1,6 @@
 #include "MdsioServer.hh"
 
 #include <algorithm>
-#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -167,7 +166,7 @@ bool MdsioServer::ReadAt(const wire::Header &h, int32_t fd, int64_t offset,
     if (offset >= 0 && offset < f.size && count > 0) {
         const size_t n = static_cast<size_t>(std::min<int64_t>(count, f.size - offset));
         if (n > kMaxRead) {
-            error_ = "read of " + std::to_string(n) + " bytes exceeds the 1 GiB cap";
+            error_ = "read of " + std::to_string(n) + " bytes exceeds the 256 MiB cap";
             return false;
         }
         if (!source_.Read(f.path, offset, n, data, error_)) return false;

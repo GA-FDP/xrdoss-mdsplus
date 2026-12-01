@@ -136,6 +136,7 @@ PelicanSource::~PelicanSource() {
 
 void PelicanSource::AbandonConnectionsAfterFork() { curl_ = 0; }
 
+// Servers must honour Range for files over 1 MiB; a 200 is an error there.
 bool PelicanSource::Fetch(const std::string &url, bool auth, int64_t lo, int64_t hi,
                           size_t limit, Response &r, std::string &error) {
     if (!curl_) {
@@ -251,6 +252,8 @@ PelicanSource::CacheResult PelicanSource::EnsureCache(const std::string &path,
         error = "refusing " + scheme + " to non-loopback " + corigin;
         return kCacheError;
     }
+    // The cache is reduced to its origin and reused for every object; correct for
+    // OSDF, where caches serve the namespace at their root.
     cache_ = corigin;
     return kCacheOk;
 }
@@ -346,9 +349,6 @@ bool PelicanSource::Read(const std::string &path, int64_t offset, size_t count,
             Response r;
             if (!GetRange(path, lo, hi, r, error)) return false;
             if (r.status == 206) Remember(path, b, r.body);
-            else if (r.status == 200 && static_cast<int64_t>(r.body.size()) > lo)
-                Remember(path, b, r.body.substr(static_cast<size_t>(lo),
-                                                static_cast<size_t>(hi - lo + 1)));
             else {
                 error = "cache answered " + std::to_string(r.status) + " reading " + path;
                 return false;
