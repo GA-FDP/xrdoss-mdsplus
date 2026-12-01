@@ -338,4 +338,10 @@ if(BUILD_TESTS)
                    src/MdsioServer.cc src/PelicanPath.cc)
     target_include_directories(test_mdsioserver PRIVATE src ${DOCTEST_INCLUDE_DIR})
     add_test(NAME mdsioserver COMMAND test_mdsioserver)
+
+    add_executable(test_pelicansource tests/test_pelicansource.cpp
+                   src/PelicanSource.cc src/HttpTunnel.cc)
+    target_include_directories(test_pelicansource PRIVATE src ${DOCTEST_INCLUDE_DIR})
+    target_link_libraries(test_pelicansource CURL::libcurl)
+    add_test(NAME pelicansource COMMAND test_pelicansource)
 endif()

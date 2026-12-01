@@ -1,0 +1,73 @@
+#ifndef FDP_PELICANSOURCE_HH
+#define FDP_PELICANSOURCE_HH
+
+#include "MdsioServer.hh"
+
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <utility>
+
+typedef void CURL;
+
+namespace fdp {
+
+// Tree files from a Pelican federation over HTTPS.
+//
+// The director is asked once which cache to use; after that every request goes
+// straight to that cache with the bearer token, on one kept-alive curl easy
+// handle. No threads and no static state: the xrdcl-pelican fork hang came
+// from exactly those, so this class must never grow either.
+class PelicanSource : public FileSource {
+public:
+    explicit PelicanSource(const std::string &federation);   // "host[:port]"
+    ~PelicanSource();
+
+    OpenResult Open(const std::string &path, int64_t &size, std::string &error) override;
+    bool Read(const std::string &path, int64_t offset, size_t count,
+              std::string &out, std::string &error) override;
+
+    // Call in a forked child before any other use. The inherited curl handle
+    // shares its sockets and TLS state with the parent, so it must not be used
+    // or even cleaned up (cleanup could send a TLS close on the parent's
+    // connection). It is dropped and leaked; the caches stay valid.
+    void AbandonConnectionsAfterFork();
+
+    static const int64_t kBlock = 1 << 20;
+    static const size_t kCacheLimit = static_cast<size_t>(256) << 20;
+
+private:
+    struct Response {
+        long status;
+        std::string body;
+        std::string location;
+        int64_t total;
+    };
+
+    bool Fetch(const std::string &url, bool auth, int64_t lo, int64_t hi,
+               Response &r, std::string &error);
+    bool EnsureCache(const std::string &path, std::string &error);
+    bool GetRange(const std::string &path, int64_t lo, int64_t hi,
+                  Response &r, std::string &error);
+    void Remember(const std::string &path, int64_t block, const std::string &bytes);
+
+    CURL *curl_;
+    std::string federation_;
+    std::string director_;
+    std::string cache_;
+    std::string token_;
+    std::map<std::string, int64_t> sizes_;
+    std::set<std::string> missing_;
+    std::map<std::pair<std::string, int64_t>, std::string> blocks_;
+    size_t cached_bytes_;
+};
+
+std::string PelicanScheme();   // FDP_PELICAN_SCHEME (tests only) or "https"
+std::string ParseDirectorEndpoint(const std::string &json);
+std::string OriginOf(const std::string &url);
+int64_t ContentRangeTotal(const std::string &value);
+
+}  // namespace fdp
+
+#endif
