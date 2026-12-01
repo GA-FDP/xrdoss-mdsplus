@@ -1,0 +1,153 @@
+"""libMdsIpPELICAN.so end to end: stock MDSplus reads trees over pelican://...::
+
+Needs a build (pixi run build) so build/libMdsIpPELICAN.so exists.
+"""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "pelican"))
+from fixture import Federation  # noqa: E402
+from make_trees import BIG_N, big_values  # noqa: E402
+
+PLUGIN_DIR = pathlib.Path(os.environ.get("PELICAN_PLUGIN_DIR", HERE.parent / "build"))
+SEARCH = "/ns/codes/~t|/ns/shots/~t"
+
+pytestmark = pytest.mark.skipif(
+    not (PLUGIN_DIR / "libMdsIpPELICAN.so").exists(),
+    reason="build libMdsIpPELICAN.so first (pixi run build)")
+
+
+@pytest.fixture(scope="module")
+def trees(tmp_path_factory):
+    root = tmp_path_factory.mktemp("pelican")
+    subprocess.run([sys.executable, str(HERE / "pelican" / "make_trees.py"), str(root)],
+                   check=True)
+    return root
+
+
+@pytest.fixture
+def fed(trees):
+    f = Federation(str(trees), token="t1")
+    yield f
+    f.close()
+
+
+def run(fed, steps, tmp_path, token="t1"):
+    home = tmp_path / "home"
+    (home / ".fdp").mkdir(parents=True, exist_ok=True)
+    (home / ".fdp" / "token").write_text(token + "\n")
+    env = {k: v for k, v in os.environ.items() if k != "BEARER_TOKEN"}
+    env.update(
+        HOME=str(home),
+        FDP_PELICAN_SCHEME="http",
+        LD_LIBRARY_PATH=str(PLUGIN_DIR) + os.pathsep + env.get("LD_LIBRARY_PATH", ""),
+        default_tree_path="pelican://%s::%s" % (fed.host, SEARCH),
+    )
+    p = subprocess.run([sys.executable, str(HERE / "pelican" / "reader.py"),
+                        json.dumps(steps), str(tmp_path)],
+                       env=env, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr
+    return json.loads(p.stdout.strip().splitlines()[-1])
+
+
+def test_reads_a_signal_and_its_time_base(fed, tmp_path):
+    r = run(fed, [{"read": ["ptop", 42, "sig"]},
+                  {"read": ["ptop", 42, "dim_of(sig)"]}], tmp_path)
+    assert r == [{"ok": [1.5, 2.5, 3.5]}, {"ok": [0.0, 1.0, 2.0]}]
+
+
+def test_reads_through_a_subtree(fed, tmp_path):
+    assert run(fed, [{"read": ["ptop", 42, r"\PSUB::TOP:VAL"]}], tmp_path) == [{"ok": 7}]
+
+
+def test_missing_shot_is_a_tree_open_error(fed, tmp_path):
+    r = run(fed, [{"read": ["ptop", 43, "sig"]}], tmp_path)
+    assert "FOPEN" in r[0]["error"]
+
+
+def test_learned_order_tries_the_winning_alternative_first(fed, tmp_path):
+    run(fed, [{"read": ["ptop", 42, "sig"]},
+              {"read": ["ptop", 42, r"\PSUB::TOP:VAL"]}], tmp_path)
+    codes = {k: v for k, v in fed.requests.items() if k.startswith("/ns/codes/")}
+    # Only the very first open walks past codes/; everything after goes to shots/ first.
+    assert codes == {"/ns/codes/ptop/ptop_042.tree": 1}
+
+
+def test_known_missing_objects_are_not_asked_for_twice(fed, tmp_path):
+    run(fed, [{"read": ["ptop", 43, "sig"]}, {"read": ["ptop", 43, "sig"]}], tmp_path)
+    assert fed.requests["/ns/codes/ptop/ptop_043.tree"] == 1
+    assert fed.requests["/ns/shots/ptop/ptop_043.tree"] == 1
+
+
+def test_open_for_edit_is_refused(fed, tmp_path):
+    assert "error" in run(fed, [{"edit": ["ptop", 42]}], tmp_path)[0]
+
+
+def test_token_is_reread_after_a_401(fed, tmp_path):
+    home_token = tmp_path / "home" / ".fdp" / "token"
+
+    def rotate():
+        ready = tmp_path / "rotate.ready"
+        deadline = time.time() + 60
+        while not ready.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        fed.token = "t2"
+        home_token.write_text("t2\n")
+        (tmp_path / "rotate.go").touch()
+
+    t = threading.Thread(target=rotate)
+    t.start()
+    r = run(fed, [{"read": ["ptop", 42, "sig"]},
+                  {"sync": "rotate"},
+                  {"read": ["ptop", 44, "sig"]}], tmp_path, token="t1")
+    t.join()
+    assert r[2] == {"ok": [10.0, 20.0, 30.0]}
+    assert fed.unauthorized >= 1
+
+
+def test_a_file_just_over_one_block_reads_across_the_boundary_and_its_tail(fed, trees, tmp_path):
+    datafile = "/ns/shots/pbig/pbig_042.datafile"
+    size = (trees / datafile.lstrip("/")).stat().st_size
+    assert 1 << 20 < size < 2 << 20           # a full first block, then a short tail block
+    head_block = (datafile, "bytes=0-1048575")
+    tail_block = (datafile, "bytes=1048576-%d" % (size - 1))   # clipped to the size block 0 reported
+    home_token = tmp_path / "home" / ".fdp" / "token"
+
+    def rotate():
+        ready = tmp_path / "rotate.ready"
+        deadline = time.time() + 60
+        while not ready.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        fed.token = "t2"
+        home_token.write_text("t2\n")
+        (tmp_path / "rotate.go").touch()
+
+    t = threading.Thread(target=rotate)
+    t.start()
+    r = run(fed, [{"read": ["pbig", 42, "HEAD"]},       # opens the datafile: first block only
+                  {"sync": "rotate"},
+                  {"read": ["pbig", 42, "BIG"]},        # spans both blocks; tail fetch gets a 401
+                  {"read": ["pbig", 42, "TAIL"]}],      # wholly inside the tail block
+            tmp_path, token="t1")
+    t.join()
+    assert r[0] == {"ok": 1}
+    assert r[2]["ok"] == big_values().tolist()
+    assert len(r[2]["ok"]) == BIG_N
+    assert r[3] == {"ok": 2}
+    assert fed.ranges[head_block] == 1        # cached; never refetched after the rotation
+    assert fed.ranges[tail_block] == 2        # 401 with the old token, then 206 with the new one
+    assert fed.unauthorized == 1
+
+
+def test_a_forked_child_reads_after_the_parent_opened_a_tree(fed, tmp_path):
+    r = run(fed, [{"read": ["ptop", 42, "sig"]},
+                  {"fork_read": ["ptop", 44, "sig"]}], tmp_path)
+    assert r[1] == {"ok": [10.0, 20.0, 30.0]}
