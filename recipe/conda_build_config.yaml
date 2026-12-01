@@ -3,7 +3,7 @@
 # and both are in use -- fdp-core blesses mdsplus-xrdcl, while a standalone
 # client has conda-forge's mdsplus.
 #
-# Only the mdsip-fdp output references this, so xrdhttp-mdsip builds once.
+# Only the mdsip-fdp and mdsip-pelican outputs reference this, so xrdhttp-mdsip builds once.
 mdsplus_impl:
   - mdsplus
   - mdsplus-xrdcl

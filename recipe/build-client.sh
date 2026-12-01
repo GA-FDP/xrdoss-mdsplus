@@ -17,7 +17,8 @@ cmake -S "$SRC_DIR" -B build-client \
     -DCMAKE_PREFIX_PATH="$PREFIX" \
     -DBUILD_TESTS=OFF \
     -DBUILD_RELAY=OFF \
-    -DBUILD_OSS=OFF
+    -DBUILD_OSS=OFF \
+    -DBUILD_PELICAN=OFF
 
 cmake --build build-client -j"${CPU_COUNT:-2}"
 cmake --install build-client

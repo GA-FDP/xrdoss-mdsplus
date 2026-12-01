@@ -6,6 +6,11 @@
 #                  plumbing. This is the light install the fdp:// scheme exists
 #                  to make possible.
 #
+#   mdsip-pelican  a second CLIENT transport. MDSplus thick-client file I/O
+#                  from Pelican over HTTPS (pelican://<fed>::/path). Needs
+#                  MDSplus and curl; no XRootD. Replaces the patched treeshr in
+#                  mdsplus-xrdcl.
+#
 #   xrdhttp-mdsip  the SERVER half. Origin administrators only.
 #                  Needs XRootD; deliberately no MDSplus -- the relay speaks
 #                  mdsip over a socket and never links an MDSplus library.
@@ -119,6 +124,65 @@ outputs:
 
         Authenticates with a bearer token from $BEARER_TOKEN or ~/.fdp/token,
         the same precedence the fdp CLI uses.
+      repository: https://github.com/GA-FDP/xrdoss-mdsplus
+
+  # --------------------------------------------------------------------------
+  - package:
+      name: mdsip-pelican
+
+    build:
+      number: 0
+      script: build-pelican.sh
+
+    requirements:
+      build:
+        - ${{ compiler('cxx') }}
+        - ${{ stdlib('c') }}
+        - cmake
+        - make
+      host:
+        - ${{ mdsplus_impl }}
+        - libcurl
+      run:
+        - ${{ mdsplus_impl }}
+
+    tests:
+      - script:
+          content:
+            # LoadIo() builds "MdsIp" + "PELICAN": no version suffix.
+            - if: linux
+              then:
+                - test -f $PREFIX/lib/libMdsIpPELICAN.so
+                - test ! -e $PREFIX/lib/libMdsIpFDP.so
+                - readelf -d $PREFIX/lib/libMdsIpPELICAN.so | grep NEEDED
+                - "! readelf -d $PREFIX/lib/libMdsIpPELICAN.so | grep NEEDED | grep -qE 'libXrd'"
+              else:
+                - test -f $PREFIX/lib/libMdsIpPELICAN.dylib
+                - test ! -e $PREFIX/lib/libMdsIpFDP.dylib
+                - otool -L $PREFIX/lib/libMdsIpPELICAN.dylib
+                - "! otool -L $PREFIX/lib/libMdsIpPELICAN.dylib | grep -qE 'libXrd'"
+            - python test_pelican_transport.py
+        requirements:
+          run:
+            - python
+            - if: linux
+              then: binutils
+            - ${{ mdsplus_impl }}
+        files:
+          recipe:
+            - test_pelican_transport.py
+
+    about:
+      homepage: https://github.com/GA-FDP/xrdoss-mdsplus
+      license: Apache-2.0
+      license_file: LICENSE
+      summary: MDSplus pelican:// thick-client transport (tree files from Pelican over HTTPS)
+      description: |
+        An MDSplus IoRoutines transport that serves thick-client tree file I/O
+        from a Pelican federation, in-process, with HTTPS range reads through
+        the federation's director and cache. With
+        default_tree_path='pelican://osg-htc.org:443::/fdp-d3d/.../~t|...',
+        stock MDSplus reads FDP trees with no patched treeshr. Read-only.
       repository: https://github.com/GA-FDP/xrdoss-mdsplus
 
   # --------------------------------------------------------------------------
