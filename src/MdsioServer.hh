@@ -27,6 +27,9 @@ class MdsioServer {
 public:
     explicit MdsioServer(FileSource &source);
 
+    // Replies carry int32 lengths; 1 GiB is far above any MDSplus record.
+    static const uint32_t kMaxRead = 1u << 30;
+
     // One complete mdsip message in, one reply out. False means the
     // connection must fail; LastError() says why.
     bool Handle(const std::string &msg, std::string &reply);
@@ -40,8 +43,8 @@ private:
         int64_t pos;
     };
 
-    std::string OpenOne(const wire::Header &h, const std::string &body);
-    std::string OpenPlain(const wire::Header &h, const std::string &body);
+    bool OpenOne(const wire::Header &h, const std::string &body, std::string &reply);
+    bool OpenPlain(const wire::Header &h, const std::string &body, std::string &reply);
     bool ReadAt(const wire::Header &h, int32_t fd, int64_t offset, uint32_t count,
                 bool advance, std::string &reply);
     int32_t AddFile(const std::string &path, int64_t size);

@@ -43,14 +43,11 @@ bool MdsioServer::Handle(const std::string &msg, std::string &reply) {
 
     switch (h.descriptor_idx) {
         case wire::kOpenOne:
-            reply = OpenOne(h, body);
-            return true;
+            return OpenOne(h, body, reply);
         case wire::kOpen:
-            reply = OpenPlain(h, body);
-            return true;
+            return OpenPlain(h, body, reply);
         case wire::kClose:
-            files_.erase(wire::Arg<int32_t>(h, 4));
-            reply = wire::ScalarL(h, 0);
+            reply = wire::ScalarL(h, files_.erase(wire::Arg<int32_t>(h, 4)) ? 0 : -1);
             return true;
         case wire::kLseek: {
             const int32_t fd = wire::Arg<int32_t>(h, 4);
@@ -62,7 +59,13 @@ bool MdsioServer::Handle(const std::string &msg, std::string &reply) {
                 return true;
             }
             OpenFile &f = it->second;
-            f.pos = whence == 0 ? offset : whence == 1 ? f.pos + offset : f.size + offset;
+            const int64_t base = whence == 0 ? 0 : whence == 1 ? f.pos : f.size;
+            int64_t np;
+            if (__builtin_add_overflow(base, offset, &np) || np < 0) {
+                reply = wire::ScalarQ(h, -1);
+                return true;
+            }
+            f.pos = np;
             reply = wire::ScalarQ(h, f.pos);
             return true;
         }
@@ -81,7 +84,9 @@ bool MdsioServer::Handle(const std::string &msg, std::string &reply) {
         case wire::kExists: {
             int64_t size = 0;
             std::string err;
-            const bool found = source_.Open(CString(body), size, err) == FileSource::kFound;
+            const FileSource::OpenResult r = source_.Open(CString(body), size, err);
+            if (r == FileSource::kError) { error_ = err; return false; }
+            const bool found = r == FileSource::kFound;
             reply = wire::ScalarL(h, found ? 1 : 0);
             return true;
         }
@@ -91,7 +96,7 @@ bool MdsioServer::Handle(const std::string &msg, std::string &reply) {
     }
 }
 
-std::string MdsioServer::OpenOne(const wire::Header &h, const std::string &body) {
+bool MdsioServer::OpenOne(const wire::Header &h, const std::string &body, std::string &reply) {
     const int32_t shot = wire::Arg<int32_t>(h, 4);
     const int32_t type = wire::Arg<int32_t>(h, 8);
     const int32_t is_new = wire::Arg<int32_t>(h, 12);
@@ -118,11 +123,10 @@ std::string MdsioServer::OpenOne(const wire::Header &h, const std::string &body)
                 break;
             }
             if (r == FileSource::kError) {
-                // Stop rather than try the next alternative: a network error
-                // must not turn into "file not found" further down the list.
+                // Fail the connection rather than try the next alternative: a
+                // network error must not turn into "file not found".
                 error_ = err;
-                std::fprintf(stderr, "mdsip-pelican: %s\n", err.c_str());
-                break;
+                return false;
             }
         }
     }
@@ -135,10 +139,11 @@ std::string MdsioServer::OpenOne(const wire::Header &h, const std::string &body)
         msg += full;
         msg += '\0';
     }
-    return wire::Reply(h, 3, wire::kDtypeB, 1, msg, 1, static_cast<int32_t>(msg.size()));
+    reply = wire::Reply(h, 3, wire::kDtypeB, 1, msg, 1, static_cast<int32_t>(msg.size()));
+    return true;
 }
 
-std::string MdsioServer::OpenPlain(const wire::Header &h, const std::string &body) {
+bool MdsioServer::OpenPlain(const wire::Header &h, const std::string &body, std::string &reply) {
     const int32_t options = wire::Arg<int32_t>(h, 4);
     int32_t fd = -1;
     if (!(options & wire::kWriteFlags)) {
@@ -147,9 +152,10 @@ std::string MdsioServer::OpenPlain(const wire::Header &h, const std::string &bod
         std::string err;
         const FileSource::OpenResult r = source_.Open(path, size, err);
         if (r == FileSource::kFound) fd = AddFile(path, size);
-        else if (r == FileSource::kError) std::fprintf(stderr, "mdsip-pelican: %s\n", err.c_str());
+        else if (r == FileSource::kError) { error_ = err; return false; }
     }
-    return wire::ScalarL(h, fd, 3);
+    reply = wire::ScalarL(h, fd, 3);
+    return true;
 }
 
 bool MdsioServer::ReadAt(const wire::Header &h, int32_t fd, int64_t offset,
@@ -160,7 +166,15 @@ bool MdsioServer::ReadAt(const wire::Header &h, int32_t fd, int64_t offset,
     std::string data;
     if (offset >= 0 && offset < f.size && count > 0) {
         const size_t n = static_cast<size_t>(std::min<int64_t>(count, f.size - offset));
+        if (n > kMaxRead) {
+            error_ = "read of " + std::to_string(n) + " bytes exceeds the 1 GiB cap";
+            return false;
+        }
         if (!source_.Read(f.path, offset, n, data, error_)) return false;
+        if (data.size() != n) {
+            error_ = "short read from source for " + f.path;
+            return false;
+        }
     }
     if (advance) f.pos = offset + static_cast<int64_t>(data.size());
     reply = wire::Bytes(h, data);

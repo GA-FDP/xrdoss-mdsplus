@@ -25,9 +25,15 @@ struct FakeSource : FileSource {
     std::map<std::string, std::string> files;
     std::vector<std::string> opened;   // every Open, in order
     std::string fail_reads_of;         // Read of this path fails
+    std::map<std::string, std::string> error_on;  // Open of path -> kError message
+    std::map<std::string, int64_t> sizes;         // reported size override
+    bool truncate_reads = false;                  // return one byte too few
 
-    OpenResult Open(const std::string &path, int64_t &size, std::string &) override {
+    OpenResult Open(const std::string &path, int64_t &size, std::string &error) override {
         opened.push_back(path);
+        std::map<std::string, std::string>::const_iterator e = error_on.find(path);
+        if (e != error_on.end()) { error = e->second; return kError; }
+        if (sizes.count(path)) { size = sizes[path]; return kFound; }
         std::map<std::string, std::string>::const_iterator it = files.find(path);
         if (it == files.end()) return kMissing;
         size = static_cast<int64_t>(it->second.size());
@@ -37,6 +43,7 @@ struct FakeSource : FileSource {
               std::string &out, std::string &error) override {
         if (path == fail_reads_of) { error = "simulated cache failure"; return false; }
         out = files[path].substr(static_cast<size_t>(offset), count);
+        if (truncate_reads && !out.empty()) out.resize(out.size() - 1);
         return true;
     }
 };
@@ -169,7 +176,13 @@ TEST_CASE("CLOSE forgets the descriptor") {
     const int32_t fd = OpenOneFd(Call(s, OpenOneMsg("t", "/a", 1, 1)));
     Args c;
     c.u32(0).i32(fd);
-    Call(s, Request(kClose, c.b.data(), c.b.size(), ""));
+    Answer cr = Call(s, Request(kClose, c.b.data(), c.b.size(), ""));
+    int32_t cv;
+    std::memcpy(&cv, cr.body.data(), 4);
+    CHECK(cv == 0);
+    cr = Call(s, Request(kClose, c.b.data(), c.b.size(), ""));   // already closed
+    std::memcpy(&cv, cr.body.data(), 4);
+    CHECK(cv == -1);
     Args rx;
     rx.u32(0).i32(fd).i64(0).u32(3);
     CHECK(Call(s, Request(kReadX, rx.b.data(), rx.b.size(), "")).h.dtype == kDtypeT);
@@ -242,4 +255,100 @@ TEST_CASE("a failed read fails the connection with a reason") {
     std::string raw;
     CHECK_FALSE(s.Handle(Request(kReadX, rx.b.data(), rx.b.size(), ""), raw));
     CHECK(s.LastError() == "simulated cache failure");
+}
+
+TEST_CASE("a source error in OPEN_ONE fails the connection and stops the search") {
+    FakeSource src;
+    src.error_on["/a/t_001.tree"] = "simulated outage";
+    src.files["/b/t_001.tree"] = "x";
+    MdsioServer s(src);
+    Login(s);
+    std::string raw;
+    CHECK_FALSE(s.Handle(OpenOneMsg("t", "/a|/b", 1, 1), raw));
+    CHECK(s.LastError() == "simulated outage");
+    CHECK(src.opened.size() == 1);
+}
+
+TEST_CASE("a source error in plain OPEN or EXISTS fails the connection") {
+    FakeSource src;
+    src.error_on["/a/f"] = "simulated outage";
+    MdsioServer s(src);
+    Login(s);
+    std::string raw;
+    Args ro;
+    ro.u32(0).i32(0x4000).i32(0);
+    CHECK_FALSE(s.Handle(Request(kOpen, ro.b.data(), ro.b.size(), std::string("/a/f") + '\0'), raw));
+    CHECK(s.LastError() == "simulated outage");
+    MdsioServer s2(src);
+    Login(s2);
+    CHECK_FALSE(s2.Handle(Request(kExists, 0, 0, std::string("/a/f") + '\0'), raw));
+    CHECK(s2.LastError() == "simulated outage");
+}
+
+TEST_CASE("a read larger than the cap fails the connection") {
+    FakeSource src;
+    src.sizes["/a/t_001.datafile"] = int64_t(1) << 31;
+    MdsioServer s(src);
+    Login(s);
+    const int32_t fd = OpenOneFd(Call(s, OpenOneMsg("t", "/a", 1, 3)));
+    Args rx;
+    rx.u32(0).i32(fd).i64(0).u32(0x7fffffff);
+    std::string raw;
+    CHECK_FALSE(s.Handle(Request(kReadX, rx.b.data(), rx.b.size(), ""), raw));
+    CHECK_FALSE(s.LastError().empty());
+}
+
+TEST_CASE("LSEEK follows POSIX for SEEK_CUR, negative results and unknown fds") {
+    FakeSource src;
+    src.files["/a/t_001.datafile"] = "0123456789";
+    MdsioServer s(src);
+    Login(s);
+    const int32_t fd = OpenOneFd(Call(s, OpenOneMsg("t", "/a", 1, 3)));
+    int64_t pos;
+    Args a;
+    a.u32(0).i32(fd).i64(4).i32(0);
+    Call(s, Request(kLseek, a.b.data(), a.b.size(), ""));
+    Args b;
+    b.u32(0).i32(fd).i64(2).i32(1);   // SEEK_CUR
+    Answer r = Call(s, Request(kLseek, b.b.data(), b.b.size(), ""));
+    std::memcpy(&pos, r.body.data(), 8);
+    CHECK(pos == 6);
+    Args n;
+    n.u32(0).i32(fd).i64(-100).i32(1);
+    r = Call(s, Request(kLseek, n.b.data(), n.b.size(), ""));
+    std::memcpy(&pos, r.body.data(), 8);
+    CHECK(pos == -1);
+    Args rd;
+    rd.u32(0).i32(fd).u32(2);
+    CHECK(Call(s, Request(kRead, rd.b.data(), rd.b.size(), "")).body == "67");
+    Args u;
+    u.u32(0).i32(999).i64(0).i32(0);
+    r = Call(s, Request(kLseek, u.b.data(), u.b.size(), ""));
+    std::memcpy(&pos, r.body.data(), 8);
+    CHECK(pos == -1);
+}
+
+TEST_CASE("a short read from the source fails the connection") {
+    FakeSource src;
+    src.files["/a/t_001.datafile"] = "0123";
+    src.truncate_reads = true;
+    MdsioServer s(src);
+    Login(s);
+    const int32_t fd = OpenOneFd(Call(s, OpenOneMsg("t", "/a", 1, 3)));
+    Args rx;
+    rx.u32(0).i32(fd).i64(0).u32(4);
+    std::string raw;
+    CHECK_FALSE(s.Handle(Request(kReadX, rx.b.data(), rx.b.size(), ""), raw));
+    CHECK(s.LastError() == "short read from source for /a/t_001.datafile");
+}
+
+TEST_CASE("READ_X past EOF is an empty answer") {
+    FakeSource src;
+    src.files["/a/t_001.datafile"] = "0123";
+    MdsioServer s(src);
+    Login(s);
+    const int32_t fd = OpenOneFd(Call(s, OpenOneMsg("t", "/a", 1, 3)));
+    Args rx;
+    rx.u32(0).i32(fd).i64(100).u32(4);
+    CHECK(Call(s, Request(kReadX, rx.b.data(), rx.b.size(), "")).h.dtype == kDtypeT);
 }
