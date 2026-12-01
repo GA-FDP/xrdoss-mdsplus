@@ -251,6 +251,8 @@ if(BUILD_PELICAN)
     target_link_directories(MdsIpPELICAN PRIVATE ${MDSPLUS_LIB_DIR})
     target_link_libraries(MdsIpPELICAN CURL::libcurl MdsIpShr)
     set_target_properties(MdsIpPELICAN PROPERTIES PREFIX "lib" OUTPUT_NAME "MdsIpPELICAN")
+    # Only Io() (explicit default visibility) is exported.
+    set_target_properties(MdsIpPELICAN PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
     if(APPLE)
         set_target_properties(MdsIpPELICAN PROPERTIES SUFFIX ".dylib")
     endif()

@@ -14,6 +14,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <exception>
+#include <new>
 #include <string>
 #include <unistd.h>
 
@@ -41,7 +43,20 @@ PelicanSession *SessionOf(Connection *c) {
     return *static_cast<PelicanSession **>(info);
 }
 
+// The session for this connection, after making it safe to use in this
+// process. A forked child inherits the parent's curl handles; they must be
+// abandoned before anything (including ~PelicanSource) touches them.
+PelicanSession *LiveSession(Connection *c) {
+    PelicanSession *s = SessionOf(c);
+    if (s && s->pid != getpid()) {
+        s->source.AbandonConnectionsAfterFork();
+        s->pid = getpid();
+    }
+    return s;
+}
+
 int pelican_connect(Connection *c, char * /*protocol*/, char *connectString) {
+  try {
     std::string federation = connectString ? connectString : "";
     while (!federation.empty() && federation[federation.size() - 1] == '/')
         federation.erase(federation.size() - 1);
@@ -49,41 +64,62 @@ int pelican_connect(Connection *c, char * /*protocol*/, char *connectString) {
         std::fprintf(stderr, "mdsip-pelican: no federation host in the tree path\n");
         return -1;
     }
-    PelicanSession *s = new PelicanSession(federation);
+    PelicanSession *s = new (std::nothrow) PelicanSession(federation);
+    if (!s) {
+        std::fprintf(stderr, "mdsip-pelican: out of memory\n");
+        return -1;
+    }
     ConnectionSetInfo(c, const_cast<char *>("pelican"), -1, &s, sizeof(s));
     return 0;
+  } catch (const std::exception &e) {
+    std::fprintf(stderr, "mdsip-pelican: %s\n", e.what());
+    return -1;
+  } catch (...) {
+    std::fprintf(stderr, "mdsip-pelican: unknown error\n");
+    return -1;
+  }
 }
 
 ssize_t pelican_send(Connection *c, const void *buffer, size_t buflen, int /*nowait*/) {
-    PelicanSession *s = SessionOf(c);
-    if (!s) return -1;
+    PelicanSession *s = 0;
+    try {
+        s = LiveSession(c);
+        if (!s) return -1;
 
-    // Forked with a tree already open: the curl handle belongs to the parent.
-    if (s->pid != getpid()) {
-        s->source.AbandonConnectionsAfterFork();
-        s->pid = getpid();
-    }
+        const fdp::CallAssembler::Status st =
+            s->outgoing.Append(static_cast<const char *>(buffer), buflen);
+        if (st == fdp::CallAssembler::kMalformed) {
+            std::fprintf(stderr, "mdsip-pelican: malformed outgoing mdsip stream\n");
+            s->answer.clear();
+            s->answer_off = 0;
+            return -1;
+        }
+        if (st != fdp::CallAssembler::kComplete) return static_cast<ssize_t>(buflen);
 
-    const fdp::CallAssembler::Status st =
-        s->outgoing.Append(static_cast<const char *>(buffer), buflen);
-    if (st == fdp::CallAssembler::kMalformed) {
-        std::fprintf(stderr, "mdsip-pelican: malformed outgoing mdsip stream\n");
-        return -1;
+        std::string reply;
+        if (!s->server.Handle(s->outgoing.Take(), reply)) {
+            std::fprintf(stderr, "mdsip-pelican: %s\n", s->server.LastError().c_str());
+            s->answer.clear();
+            s->answer_off = 0;
+            return -1;
+        }
+        s->answer.swap(reply);
+        s->answer_off = 0;
+        return static_cast<ssize_t>(buflen);
+    } catch (const std::exception &e) {
+        std::fprintf(stderr, "mdsip-pelican: %s\n", e.what());
+    } catch (...) {
+        std::fprintf(stderr, "mdsip-pelican: unknown error\n");
     }
-    if (st != fdp::CallAssembler::kComplete) return static_cast<ssize_t>(buflen);
-
-    std::string reply;
-    if (!s->server.Handle(s->outgoing.Take(), reply)) {
-        std::fprintf(stderr, "mdsip-pelican: %s\n", s->server.LastError().c_str());
-        return -1;
+    if (s) {
+        s->answer.clear();
+        s->answer_off = 0;
     }
-    s->answer.swap(reply);
-    s->answer_off = 0;
-    return static_cast<ssize_t>(buflen);
+    return -1;
 }
 
 ssize_t pelican_recv(Connection *c, void *buffer, size_t buflen) {
-    PelicanSession *s = SessionOf(c);
+    PelicanSession *s = LiveSession(c);
     if (!s) return -1;
     const size_t left = s->answer.size() - s->answer_off;
     if (left == 0) {
@@ -105,12 +141,20 @@ ssize_t pelican_recv_to(Connection *c, void *buffer, size_t len, int /*to_msec*/
 }
 
 int pelican_disconnect(Connection *c) {
-    PelicanSession *s = SessionOf(c);
-    if (!s) return 0;
-    delete s;
-    PelicanSession *null_ptr = 0;
-    ConnectionSetInfo(c, const_cast<char *>("pelican"), -1, &null_ptr, sizeof(null_ptr));
-    return 0;
+    try {
+        PelicanSession *s = LiveSession(c);
+        if (!s) return 0;
+        delete s;
+        PelicanSession *null_ptr = 0;
+        ConnectionSetInfo(c, const_cast<char *>("pelican"), -1, &null_ptr, sizeof(null_ptr));
+        return 0;
+    } catch (const std::exception &e) {
+        std::fprintf(stderr, "mdsip-pelican: %s\n", e.what());
+        return 0;
+    } catch (...) {
+        std::fprintf(stderr, "mdsip-pelican: unknown error\n");
+        return 0;
+    }
 }
 
 IoRoutines pelican_routines = {
