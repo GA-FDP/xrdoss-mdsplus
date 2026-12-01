@@ -54,8 +54,36 @@ def run(fed, steps, tmp_path, token="t1"):
     p = subprocess.run([sys.executable, str(HERE / "pelican" / "reader.py"),
                         json.dumps(steps), str(tmp_path)],
                        env=env, capture_output=True, text=True, timeout=120)
-    assert p.returncode == 0, p.stderr
-    return json.loads(p.stdout.strip().splitlines()[-1])
+    detail = "stdout:\n%s\nstderr:\n%s" % (p.stdout, p.stderr)
+    assert p.returncode == 0, detail
+    try:
+        return json.loads(p.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError) as e:
+        raise AssertionError("unparseable reader output (%r)\n%s" % (e, detail))
+
+
+def at_sync(tmp_path, name, action):
+    """On a daemon thread: when the reader reaches {"sync": name}, run action(), then release it."""
+    def wait():
+        ready = tmp_path / (name + ".ready")
+        deadline = time.time() + 30
+        while not ready.exists():
+            if time.time() > deadline:
+                raise AssertionError("reader never reached sync point %r" % name)
+            time.sleep(0.05)
+        action()
+        (tmp_path / (name + ".go")).touch()
+    t = threading.Thread(target=wait, daemon=True)
+    t.start()
+    return t
+
+
+def rotate_token(fed, tmp_path, new, name="rotate"):
+    """At sync point `name`, the cache starts demanding `new` and ~/.fdp/token holds it."""
+    def rotate():
+        fed.token = new
+        (tmp_path / "home" / ".fdp" / "token").write_text(new + "\n")
+    return at_sync(tmp_path, name, rotate)
 
 
 def test_reads_a_signal_and_its_time_base(fed, tmp_path):
@@ -88,29 +116,29 @@ def test_known_missing_objects_are_not_asked_for_twice(fed, tmp_path):
 
 
 def test_open_for_edit_is_refused(fed, tmp_path):
-    assert "error" in run(fed, [{"edit": ["ptop", 42]}], tmp_path)[0]
+    r = run(fed, [{"edit": ["ptop", 42]}], tmp_path)
+    assert "FOPENW" in r[0]["error"]
+    assert not [k for k in fed.requests if "ptop_042" in k]   # refused before any fetch
+
+
+def test_closing_every_tree_drops_the_session_and_reopening_starts_cold(fed, tmp_path):
+    r = run(fed, [{"read": ["ptop", 42, "sig"]},
+                  {"close_all": None},
+                  {"read": ["ptop", 42, "sig"]},
+                  {"read": ["psub", 42, "val"]}], tmp_path)
+    assert r == [{"ok": [1.5, 2.5, 3.5]}, {"ok": "closed"}, {"ok": [1.5, 2.5, 3.5]}, {"ok": 7}]
+    # Intended: learned order and caches are per-connection state and do not survive a reconnect.
+    assert fed.requests["/ns/codes/ptop/ptop_042.tree"] == 2
 
 
 def test_token_is_reread_after_a_401(fed, tmp_path):
-    home_token = tmp_path / "home" / ".fdp" / "token"
-
-    def rotate():
-        ready = tmp_path / "rotate.ready"
-        deadline = time.time() + 60
-        while not ready.exists() and time.time() < deadline:
-            time.sleep(0.05)
-        fed.token = "t2"
-        home_token.write_text("t2\n")
-        (tmp_path / "rotate.go").touch()
-
-    t = threading.Thread(target=rotate)
-    t.start()
+    t = rotate_token(fed, tmp_path, "t2")
     r = run(fed, [{"read": ["ptop", 42, "sig"]},
                   {"sync": "rotate"},
                   {"read": ["ptop", 44, "sig"]}], tmp_path, token="t1")
     t.join()
     assert r[2] == {"ok": [10.0, 20.0, 30.0]}
-    assert fed.unauthorized >= 1
+    assert fed.unauthorized == 1
 
 
 def test_a_file_just_over_one_block_reads_across_the_boundary_and_its_tail(fed, trees, tmp_path):
@@ -119,19 +147,7 @@ def test_a_file_just_over_one_block_reads_across_the_boundary_and_its_tail(fed, 
     assert 1 << 20 < size < 2 << 20           # a full first block, then a short tail block
     head_block = (datafile, "bytes=0-1048575")
     tail_block = (datafile, "bytes=1048576-%d" % (size - 1))   # clipped to the size block 0 reported
-    home_token = tmp_path / "home" / ".fdp" / "token"
-
-    def rotate():
-        ready = tmp_path / "rotate.ready"
-        deadline = time.time() + 60
-        while not ready.exists() and time.time() < deadline:
-            time.sleep(0.05)
-        fed.token = "t2"
-        home_token.write_text("t2\n")
-        (tmp_path / "rotate.go").touch()
-
-    t = threading.Thread(target=rotate)
-    t.start()
+    t = rotate_token(fed, tmp_path, "t2")
     r = run(fed, [{"read": ["pbig", 42, "HEAD"]},       # opens the datafile: first block only
                   {"sync": "rotate"},
                   {"read": ["pbig", 42, "BIG"]},        # spans both blocks; tail fetch gets a 401
@@ -148,6 +164,20 @@ def test_a_file_just_over_one_block_reads_across_the_boundary_and_its_tail(fed, 
 
 
 def test_a_forked_child_reads_after_the_parent_opened_a_tree(fed, tmp_path):
+    marks = {}
+    at_sync(tmp_path, "prefork", lambda: marks.__setitem__("pre", len(fed.peers)))
+    at_sync(tmp_path, "postfork", lambda: marks.__setitem__("post", len(fed.peers)))
     r = run(fed, [{"read": ["ptop", 42, "sig"]},
-                  {"fork_read": ["ptop", 44, "sig"]}], tmp_path)
-    assert r[1] == {"ok": [10.0, 20.0, 30.0]}
+                  {"sync": "prefork"},
+                  {"fork_read": ["ptop", 44, "sig"]},
+                  {"sync": "postfork"},
+                  {"read": ["ptop", 44, "dim_of(sig)"]}], tmp_path)   # parent, after the child exited
+    assert r[0] == {"ok": [1.5, 2.5, 3.5]}
+    assert r[2] == {"ok": [10.0, 20.0, 30.0]}
+    assert r[4] == {"ok": [0.0, 1.0, 2.0]}
+    parent_ports = {addr[1] for _, addr in fed.peers[:marks["pre"]]}
+    child = [(obj, addr) for obj, addr in fed.peers[marks["pre"]:marks["post"]]
+             if obj.startswith("/ns/shots/ptop/ptop_044.")]
+    assert parent_ports and child
+    # The child opened its own connection instead of writing on the parent's inherited socket.
+    assert not {addr[1] for _, addr in child} & parent_ports

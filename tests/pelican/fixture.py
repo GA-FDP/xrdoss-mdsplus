@@ -26,6 +26,7 @@ class Federation:
         self.token = token
         self.requests = Counter()       # cache GETs by object path
         self.ranges = Counter()         # cache GETs by (object path, Range header)
+        self.peers = []                 # every cache GET, in order: (object path, client address)
         self.unauthorized = 0
         self._cache = _serve(self._cache_handler())
         self.cache_origin = "http://127.0.0.1:%d" % self._cache.server_address[1]
@@ -83,6 +84,7 @@ class Federation:
                 obj = parts.path
                 fed.requests[obj] += 1
                 fed.ranges[(obj, self.headers.get("Range"))] += 1
+                fed.peers.append((obj, self.client_address))
                 if parts.query:
                     return self._send(400)   # the plugin must drop the director's authz query
                 if self.headers.get("Authorization") != "Bearer " + fed.token:

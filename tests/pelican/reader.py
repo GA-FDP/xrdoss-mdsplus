@@ -5,9 +5,11 @@ connections. Every tree a step opens stays open until the process exits: treeshr
 drops the pelican:// connection (and with it the plugin's session -- learned
 alternative order, block and negative caches, token) when its last tree closes,
 so holding them lets later steps exercise one live session. Steps (argv[1], JSON): {"read": [tree, shot, expr]},
-{"edit": [tree, shot]}, {"sync": name} (touch <syncdir>/<name>.ready, wait
+{"edit": [tree, shot]}, {"close_all": null} (drop every held tree, so treeshr
+closes the connection), {"sync": name} (touch <syncdir>/<name>.ready, wait
 for <name>.go), {"fork_read": [tree, shot, expr]} (read in a forked child).
 """
+import gc
 import json
 import os
 import sys
@@ -58,8 +60,12 @@ for step in steps:
         if kind == "read":
             out.append({"ok": value(*args)})
         elif kind == "edit":
-            MDSplus.Tree(args[0], args[1], "EDIT")
+            held.append(MDSplus.Tree(args[0], args[1], "EDIT"))
             out.append({"ok": "opened for edit"})
+        elif kind == "close_all":
+            del held[:]
+            gc.collect()
+            out.append({"ok": "closed"})
         elif kind == "sync":
             open(os.path.join(syncdir, args + ".ready"), "w").close()
             deadline = time.time() + 30
