@@ -346,6 +346,37 @@ The relay links **no MDSplus library at all** (`readelf -d` shows only
 `libXrdUtils`, `libXrdHttpUtils` and libc), speaking mdsip over a plain socket.
 An origin container serving only the tunnel therefore needs no MDSplus runtime.
 
+## pelican:// thick client (`mdsip-pelican`)
+
+`libMdsIpPELICAN.so` lets stock MDSplus read tree files straight from a Pelican
+federation. TDI runs locally, as with local files; only bytes travel, as HTTPS
+range reads through the federation's director and an OSDF cache.
+
+    export default_tree_path='pelican://osg-htc.org:443::/fdp-d3d/archives/mdsplus/codes/~t/~j~i/~h~g/~f~e/~d~c|/fdp-d3d/archives/mdsplus/shots/~t/~f~e/~d~c'
+    python -c "import MDSplus; print(MDSplus.Tree('efit01', 190000).tdiExecute(r'\ipmhd').data()[:3])"
+
+- `::` separates the federation from the object paths. MDSplus loads the
+  transport for the part before it.
+- `|` separates alternative directories in one entry. The transport tries the
+  last winning alternative first, so in a tree with many subtrees most opens
+  cost one round trip. Use one `|` entry, not several `;` entries: MDSplus walks
+  `;` entries itself, in order.
+- Caches and the learned order live per MDSplus connection, which closes when
+  the last open tree closes. toksearch keeps trees open per process, so
+  pipelines stay warm; a script that opens and closes trees one at a time
+  starts cold each time.
+- The token is `$BEARER_TOKEN`, or `~/.fdp/token`; it is re-read after a 401.
+- Read-only: opening for edit or create fails.
+- Nodes whose TDI calls `PTDATA2` need ptdata's TDI functions on `MDS_PATH`,
+  because thick-client TDI runs here, not on a server. `fdp://` evaluates them
+  on the origin instead.
+- Fork-safe: no threads, and a forked child drops the parent's connection.
+
+Tests: `pixi run test` (unit) and
+`pixi run python -m pytest tests/test_pelican_thick_client.py` (end to end,
+against a local fake federation). `tests/integration/check_pelican_live.py`
+compares against `fdp://` in production.
+
 ## Sandboxing, which is not optional
 
 Both plugins end at the same place: a client-supplied TDI expression evaluated
