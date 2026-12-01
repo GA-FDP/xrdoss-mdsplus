@@ -104,3 +104,14 @@ TEST_CASE("OriginOf pins userinfo and bare-query behaviour") {
     CHECK(OriginOf("https://u@h:1/p?q") == "https://u@h:1");
     CHECK(OriginOf("https://h:8443?authz=x") == "https://h:8443");
 }
+
+TEST_CASE("host:port of an origin, and federations with extra URL parts") {
+    CHECK(HostPortOf("https://cache.example.org:8443") == "cache.example.org:8443");
+    CHECK(HostPortOf("http://[::1]:80") == "[::1]:80");
+    CHECK(HostPortOf("nope") == "");
+    CHECK_FALSE(SchemeAllowed("http", "127.0.0.1:80@evil.org"));
+    CHECK_FALSE(SchemeAllowed("http", "localhost/x"));
+    CHECK_FALSE(SchemeAllowed("http", "localhost?x"));
+    CHECK_FALSE(SchemeAllowed("http", "localhost#x"));
+    CHECK_FALSE(SchemeAllowed("https", "osg-htc.org/x"));
+}

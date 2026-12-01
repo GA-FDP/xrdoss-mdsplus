@@ -107,7 +107,13 @@ int64_t ContentRangeStart(const std::string &v) {
     return static_cast<int64_t>(t);
 }
 
+std::string HostPortOf(const std::string &origin) {
+    const size_t s = origin.find("://");
+    return s == std::string::npos ? std::string() : origin.substr(s + 3);
+}
+
 bool SchemeAllowed(const std::string &scheme, const std::string &federation) {
+    if (federation.find_first_of("@/?#") != std::string::npos) return false;
     if (scheme == "https") return true;
     if (scheme != "http") return false;
     std::string host = federation;
@@ -223,6 +229,10 @@ PelicanSource::CacheResult PelicanSource::EnsureCache(const std::string &path,
             error = "director origin " + dorigin + " is not " + scheme;
             return kCacheError;
         }
+        if (!SchemeAllowed(scheme, HostPortOf(dorigin))) {
+            error = "refusing " + scheme + " to non-loopback " + dorigin;
+            return kCacheError;
+        }
         director_ = d;
     }
     if (!Fetch(director_ + path, true, 0, 0, kSmallLimit, r, error)) return kCacheError;
@@ -235,6 +245,10 @@ PelicanSource::CacheResult PelicanSource::EnsureCache(const std::string &path,
     if (corigin.empty()) { error = "director redirect for " + path + " has no origin"; return kCacheError; }
     if (corigin.compare(0, scheme.size() + 3, scheme + "://") != 0) {
         error = "cache origin " + corigin + " is not " + scheme;
+        return kCacheError;
+    }
+    if (!SchemeAllowed(scheme, HostPortOf(corigin))) {
+        error = "refusing " + scheme + " to non-loopback " + corigin;
         return kCacheError;
     }
     cache_ = corigin;
@@ -252,7 +266,7 @@ bool PelicanSource::GetRange(const std::string &path, int64_t lo, int64_t hi,
             r.body.clear();
             return true;
         }
-        if (Fetch(cache_ + path, true, lo, hi, static_cast<size_t>(hi - lo + 1), r, error)) {
+        if (Fetch(cache_ + path, true, lo, hi, std::max<size_t>(static_cast<size_t>(hi - lo + 1), kSmallLimit), r, error)) {
             if (r.status == 401 || r.status == 403) {
                 if (reread_token) {
                     error = "cache refused the bearer token for " + path +

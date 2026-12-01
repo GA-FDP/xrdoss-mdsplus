@@ -72,6 +72,7 @@ std::string OriginOf(const std::string &url);
 int64_t ContentRangeTotal(const std::string &value);
 int64_t ContentRangeStart(const std::string &value);   // -1 if absent or invalid
 // https always; http only for a loopback federation host (127.0.0.1, localhost, ::1).
+std::string HostPortOf(const std::string &origin);   // "" without a scheme
 bool SchemeAllowed(const std::string &scheme, const std::string &federation);
 
 }  // namespace fdp
