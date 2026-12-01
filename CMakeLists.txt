@@ -13,6 +13,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 option(BUILD_CLIENT "Build the MDSplus fdp:// transport (libMdsIpFDP.so)" ON)
 option(BUILD_RELAY  "Build the mdsip relay (libXrdHttpMdsip-5.so)" ON)
 option(BUILD_OSS    "Build the virtual-file plugin (libXrdOssMdsplus-5.so)" ON)
+option(BUILD_PELICAN "Build the MDSplus pelican:// thick-client transport (libMdsIpPELICAN.so)" ON)
 option(BUILD_TESTS  "Build tests" ON)
 
 # Tests span all three, so they pull in every dependency regardless of which
@@ -20,10 +21,10 @@ option(BUILD_TESTS  "Build tests" ON)
 if(BUILD_OSS OR BUILD_RELAY OR BUILD_TESTS)
     set(NEED_XROOTD ON)
 endif()
-if(BUILD_OSS OR BUILD_CLIENT OR BUILD_TESTS)
+if(BUILD_OSS OR BUILD_CLIENT OR BUILD_PELICAN OR BUILD_TESTS)
     set(NEED_MDSPLUS ON)
 endif()
-if(BUILD_CLIENT OR BUILD_TESTS)
+if(BUILD_CLIENT OR BUILD_PELICAN OR BUILD_TESTS)
     set(NEED_CURL ON)
 endif()
 
@@ -231,6 +232,26 @@ if(BUILD_CLIENT)
         set_target_properties(MdsIpFDP PROPERTIES SUFFIX ".dylib")
     endif()
     list(APPEND INSTALL_TARGETS MdsIpFDP)
+endif()
+
+# The pelican:// thick-client transport. Same naming rule as libMdsIpFDP.so:
+# LoadIo() builds "MdsIp" + uppercased scheme, so the file must be named
+# libMdsIpPELICAN.so exactly. It answers MDSplus's file-I/O messages itself,
+# from Pelican over HTTPS; nothing in it evaluates TDI.
+if(BUILD_PELICAN)
+    add_library(MdsIpPELICAN MODULE
+        src/MdsIpPelican.cc
+        src/MdsipCall.cc
+        src/HttpTunnel.cc
+        src/PelicanPath.cc
+        src/MdsioServer.cc
+        src/PelicanSource.cc
+    )
+    target_include_directories(MdsIpPELICAN PRIVATE src ${MDSPLUS_INCLUDE_DIR})
+    target_link_directories(MdsIpPELICAN PRIVATE ${MDSPLUS_LIB_DIR})
+    target_link_libraries(MdsIpPELICAN CURL::libcurl MdsIpShr)
+    set_target_properties(MdsIpPELICAN PROPERTIES PREFIX "lib" OUTPUT_NAME "MdsIpPELICAN")
+    list(APPEND INSTALL_TARGETS MdsIpPELICAN)
 endif()
 
 include(GNUInstallDirs)
