@@ -43,11 +43,14 @@ private:
         std::string body;
         std::string location;
         int64_t total;
+        int64_t start;
     };
 
-    bool Fetch(const std::string &url, bool auth, int64_t lo, int64_t hi,
+    enum CacheResult { kCacheOk, kCacheMissing, kCacheError };
+
+    bool Fetch(const std::string &url, bool auth, int64_t lo, int64_t hi, size_t limit,
                Response &r, std::string &error);
-    bool EnsureCache(const std::string &path, std::string &error);
+    CacheResult EnsureCache(const std::string &path, std::string &error);
     bool GetRange(const std::string &path, int64_t lo, int64_t hi,
                   Response &r, std::string &error);
     void Remember(const std::string &path, int64_t block, const std::string &bytes);
@@ -67,6 +70,9 @@ std::string PelicanScheme();   // FDP_PELICAN_SCHEME (tests only) or "https"
 std::string ParseDirectorEndpoint(const std::string &json);
 std::string OriginOf(const std::string &url);
 int64_t ContentRangeTotal(const std::string &value);
+int64_t ContentRangeStart(const std::string &value);   // -1 if absent or invalid
+// https always; http only for a loopback federation host (127.0.0.1, localhost, ::1).
+bool SchemeAllowed(const std::string &scheme, const std::string &federation);
 
 }  // namespace fdp
 

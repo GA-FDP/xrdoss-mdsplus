@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdlib>
 
 namespace fdp {
@@ -13,10 +14,20 @@ namespace {
 
 const char *kUserAgent = "mdsip-pelican";
 
+struct BodySink {
+    std::string *out;
+    size_t limit;
+    bool overflow;
+};
+
 size_t WriteBody(char *p, size_t size, size_t n, void *ud) {
-    static_cast<std::string *>(ud)->append(p, size * n);
+    BodySink *s = static_cast<BodySink *>(ud);
+    if (s->out->size() + size * n > s->limit) { s->overflow = true; return 0; }
+    s->out->append(p, size * n);
     return size * n;
 }
+
+const size_t kSmallLimit = 64 * 1024;   // well-known document, director reply
 
 struct HeaderSink {
     std::string location;
@@ -75,11 +86,39 @@ std::string OriginOf(const std::string &url) {
 
 int64_t ContentRangeTotal(const std::string &v) {
     const size_t slash = v.rfind('/');
-    if (slash == std::string::npos || slash + 1 >= v.size() || v[slash + 1] == '*') return -1;
+    if (slash == std::string::npos || slash + 1 >= v.size()) return -1;
     const char *start = v.c_str() + slash + 1;
+    if (!std::isdigit(static_cast<unsigned char>(*start))) return -1;   // "*", sign, junk
     char *end = 0;
+    errno = 0;
     const long long t = std::strtoll(start, &end, 10);
-    return end == start ? -1 : static_cast<int64_t>(t);
+    if (errno == ERANGE || *end != '\0') return -1;
+    return static_cast<int64_t>(t);
+}
+
+int64_t ContentRangeStart(const std::string &v) {
+    size_t i = v.find_first_not_of(" \t", v.compare(0, 5, "bytes") == 0 ? 5 : 0);
+    if (i == std::string::npos || !std::isdigit(static_cast<unsigned char>(v[i]))) return -1;
+    const char *start = v.c_str() + i;
+    char *end = 0;
+    errno = 0;
+    const long long t = std::strtoll(start, &end, 10);
+    if (errno == ERANGE || *end != '-') return -1;
+    return static_cast<int64_t>(t);
+}
+
+bool SchemeAllowed(const std::string &scheme, const std::string &federation) {
+    if (scheme == "https") return true;
+    if (scheme != "http") return false;
+    std::string host = federation;
+    if (!host.empty() && host[0] == '[') {
+        const size_t close = host.find(']');
+        if (close == std::string::npos) return false;
+        host = host.substr(1, close - 1);
+    } else if (std::count(host.begin(), host.end(), ':') == 1) {
+        host = host.substr(0, host.find(':'));
+    }
+    return host == "127.0.0.1" || host == "localhost" || host == "::1";
 }
 
 PelicanSource::PelicanSource(const std::string &federation)
@@ -92,7 +131,7 @@ PelicanSource::~PelicanSource() {
 void PelicanSource::AbandonConnectionsAfterFork() { curl_ = 0; }
 
 bool PelicanSource::Fetch(const std::string &url, bool auth, int64_t lo, int64_t hi,
-                          Response &r, std::string &error) {
+                          size_t limit, Response &r, std::string &error) {
     if (!curl_) {
         curl_ = curl_easy_init();
         if (!curl_) { error = "curl_easy_init failed"; return false; }
@@ -102,6 +141,8 @@ bool PelicanSource::Fetch(const std::string &url, bool auth, int64_t lo, int64_t
     r.body.clear();
     r.location.clear();
     r.total = -1;
+    r.start = -1;
+    BodySink sink = { &r.body, limit, false };
     HeaderSink hs;
     struct curl_slist *hdrs = 0;
     if (auth && !token_.empty())
@@ -114,6 +155,17 @@ bool PelicanSource::Fetch(const std::string &url, bool auth, int64_t lo, int64_t
     curl_easy_setopt(curl_, CURLOPT_CONNECTTIMEOUT, 30L);
     curl_easy_setopt(curl_, CURLOPT_TIMEOUT, 300L);
     curl_easy_setopt(curl_, CURLOPT_USERAGENT, kUserAgent);
+    {
+        // The token must never travel over a protocol other than the one checked.
+        const std::string scheme = PelicanScheme();
+#if LIBCURL_VERSION_NUM >= 0x075500
+        curl_easy_setopt(curl_, CURLOPT_PROTOCOLS_STR, scheme.c_str());
+#else
+        curl_easy_setopt(curl_, CURLOPT_PROTOCOLS,
+                         scheme == "http" ? static_cast<long>(CURLPROTO_HTTP)
+                                          : static_cast<long>(CURLPROTO_HTTPS));
+#endif
+    }
     // Same opt-in custom CA as HttpTunnel; verification stays on by default.
     const char *cainfo = std::getenv("FDP_TUNNEL_CAINFO");
     if (cainfo && *cainfo) curl_easy_setopt(curl_, CURLOPT_CAINFO, cainfo);
@@ -123,63 +175,107 @@ bool PelicanSource::Fetch(const std::string &url, bool auth, int64_t lo, int64_t
         curl_easy_setopt(curl_, CURLOPT_RANGE, range.c_str());
     }
     curl_easy_setopt(curl_, CURLOPT_WRITEFUNCTION, WriteBody);
-    curl_easy_setopt(curl_, CURLOPT_WRITEDATA, &r.body);
+    curl_easy_setopt(curl_, CURLOPT_WRITEDATA, &sink);
     curl_easy_setopt(curl_, CURLOPT_HEADERFUNCTION, WriteHeader);
     curl_easy_setopt(curl_, CURLOPT_HEADERDATA, &hs);
     const CURLcode rc = curl_easy_perform(curl_);
     if (hdrs) curl_slist_free_all(hdrs);
     if (rc != CURLE_OK) {
+        if (sink.overflow) {
+            error = "response from " + OriginOf(url) + " larger than requested";
+            return false;
+        }
         error = std::string("request to ") + OriginOf(url) + " failed: " + curl_easy_strerror(rc);
         return false;
     }
     curl_easy_getinfo(curl_, CURLINFO_RESPONSE_CODE, &r.status);
     r.location = hs.location;
     r.total = ContentRangeTotal(hs.content_range);
+    r.start = ContentRangeStart(hs.content_range);
     return true;
 }
 
-bool PelicanSource::EnsureCache(const std::string &path, std::string &error) {
-    if (!cache_.empty()) return true;
+PelicanSource::CacheResult PelicanSource::EnsureCache(const std::string &path,
+                                                      std::string &error) {
+    if (!cache_.empty()) return kCacheOk;
+    const std::string scheme = PelicanScheme();
+    if (!SchemeAllowed(scheme, federation_)) {
+        error = "refusing " + scheme + " for federation " + federation_ + ": https required";
+        return kCacheError;
+    }
     Response r;
     if (director_.empty()) {
-        if (!Fetch(PelicanScheme() + "://" + federation_ + "/.well-known/pelican-configuration",
-                   false, -1, -1, r, error))
-            return false;
+        if (!Fetch(scheme + "://" + federation_ + "/.well-known/pelican-configuration",
+                   false, -1, -1, kSmallLimit, r, error))
+            return kCacheError;
         if (r.status != 200) {
             error = "federation " + federation_ + " answered " + std::to_string(r.status) +
                     " for its well-known document";
-            return false;
+            return kCacheError;
         }
-        director_ = ParseDirectorEndpoint(r.body);
-        if (director_.empty()) {
+        const std::string d = ParseDirectorEndpoint(r.body);
+        if (d.empty()) {
             error = "no director_endpoint in the well-known document of " + federation_;
-            return false;
+            return kCacheError;
         }
+        const std::string dorigin = OriginOf(d);
+        if (dorigin.compare(0, scheme.size() + 3, scheme + "://") != 0) {
+            error = "director origin " + dorigin + " is not " + scheme;
+            return kCacheError;
+        }
+        director_ = d;
     }
-    if (!Fetch(director_ + path, true, 0, 0, r, error)) return false;
+    if (!Fetch(director_ + path, true, 0, 0, kSmallLimit, r, error)) return kCacheError;
+    if (r.status == 404) return kCacheMissing;
     if (r.status < 300 || r.status >= 400 || r.location.empty()) {
         error = "director answered " + std::to_string(r.status) + " for " + path;
-        return false;
+        return kCacheError;
     }
-    cache_ = OriginOf(r.location);
-    if (cache_.empty()) { error = "director redirect for " + path + " has no origin"; return false; }
-    return true;
+    const std::string corigin = OriginOf(r.location);
+    if (corigin.empty()) { error = "director redirect for " + path + " has no origin"; return kCacheError; }
+    if (corigin.compare(0, scheme.size() + 3, scheme + "://") != 0) {
+        error = "cache origin " + corigin + " is not " + scheme;
+        return kCacheError;
+    }
+    cache_ = corigin;
+    return kCacheOk;
 }
 
 bool PelicanSource::GetRange(const std::string &path, int64_t lo, int64_t hi,
                              Response &r, std::string &error) {
     bool reread_token = false, asked_director_again = false;
     for (;;) {
-        if (!EnsureCache(path, error)) return false;
-        if (Fetch(cache_ + path, true, lo, hi, r, error)) {
-            if ((r.status == 401 || r.status == 403) && !reread_token) {
+        const CacheResult cr = EnsureCache(path, error);
+        if (cr == kCacheError) return false;
+        if (cr == kCacheMissing) {   // the director does not know the object
+            r.status = 404;
+            r.body.clear();
+            return true;
+        }
+        if (Fetch(cache_ + path, true, lo, hi, static_cast<size_t>(hi - lo + 1), r, error)) {
+            if (r.status == 401 || r.status == 403) {
+                if (reread_token) {
+                    error = "cache refused the bearer token for " + path +
+                            " (check BEARER_TOKEN or ~/.fdp/token)";
+                    return false;
+                }
                 token_ = FindBearerToken();   // 24 h OAuth tokens: pick up a refreshed one
                 reread_token = true;
                 continue;
             }
-            if (r.status == 200 || r.status == 206 || r.status == 404 || r.status == 416)
-                return true;
-            error = "cache answered " + std::to_string(r.status) + " for " + path;
+            if (r.status == 404 || r.status == 416) return true;
+            if (r.status == 206) {
+                const int64_t last = r.total < 0 ? -1 : std::min<int64_t>(hi, r.total - 1);
+                if (r.start == lo && last >= lo &&
+                    static_cast<int64_t>(r.body.size()) == last - lo + 1)
+                    return true;
+                error = "inconsistent range reply for " + path;
+            } else if (r.status == 200) {
+                if (lo == 0 && static_cast<int64_t>(r.body.size()) <= hi - lo + 1) return true;
+                error = "inconsistent range reply for " + path;
+            } else {
+                error = "cache answered " + std::to_string(r.status) + " for " + path;
+            }
         }
         if (asked_director_again) return false;
         cache_.clear();   // the cache may be gone; let the director pick again
@@ -224,6 +320,7 @@ bool PelicanSource::Read(const std::string &path, int64_t offset, size_t count,
     const std::map<std::string, int64_t>::const_iterator known = sizes_.find(path);
     if (known == sizes_.end()) { error = "read of unopened " + path; return false; }
     const int64_t size = known->second;
+    if (offset + static_cast<int64_t>(count) > size) { error = "read past end of " + path; return false; }
     const int64_t end = std::min<int64_t>(offset + static_cast<int64_t>(count), size);
     while (offset < end) {
         const int64_t b = offset / kBlock;

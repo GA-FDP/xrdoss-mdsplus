@@ -70,3 +70,37 @@ TEST_CASE("an unreachable federation is an error, not a missing file") {
     CHECK(src.Open("/ns/t_001.tree", size, error) == FileSource::kError);
     CHECK_FALSE(error.empty());
 }
+
+TEST_CASE("cleartext http is allowed only for loopback federations") {
+    CHECK(SchemeAllowed("https", "osg-htc.org:443"));
+    CHECK(SchemeAllowed("https", "127.0.0.1:5000"));
+    CHECK(SchemeAllowed("http", "127.0.0.1:5000"));
+    CHECK(SchemeAllowed("http", "localhost"));
+    CHECK(SchemeAllowed("http", "[::1]:80"));
+    CHECK_FALSE(SchemeAllowed("http", "osg-htc.org:443"));
+    CHECK_FALSE(SchemeAllowed("http", "127.0.0.1.evil.org"));
+    CHECK_FALSE(SchemeAllowed("ftp", "127.0.0.1"));
+    CHECK_FALSE(SchemeAllowed("file", "localhost"));
+}
+
+TEST_CASE("http against a non-loopback federation is refused before any request") {
+    ScopedEnv e("FDP_PELICAN_SCHEME", "http");
+    PelicanSource src("osg-htc.org:443");
+    int64_t size = 0;
+    std::string error;
+    CHECK(src.Open("/ns/t_001.tree", size, error) == FileSource::kError);
+    CHECK(error.find("https required") != std::string::npos);
+}
+
+TEST_CASE("Content-Range parsing rejects garbage and overflow") {
+    CHECK(ContentRangeTotal("bytes 0-0/12abc") == -1);
+    CHECK(ContentRangeTotal("bytes 0-0/99999999999999999999") == -1);
+    CHECK(ContentRangeStart("bytes 5-9/20") == 5);
+    CHECK(ContentRangeStart("bytes */5") == -1);
+    CHECK(ContentRangeStart("") == -1);
+}
+
+TEST_CASE("OriginOf pins userinfo and bare-query behaviour") {
+    CHECK(OriginOf("https://u@h:1/p?q") == "https://u@h:1");
+    CHECK(OriginOf("https://h:8443?authz=x") == "https://h:8443");
+}
