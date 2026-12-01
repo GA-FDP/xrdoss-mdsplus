@@ -13,7 +13,8 @@ cmake -S "$SRC_DIR" -B build-relay \
     -DCMAKE_PREFIX_PATH="$PREFIX" \
     -DBUILD_TESTS=OFF \
     -DBUILD_CLIENT=OFF \
-    -DBUILD_OSS=OFF
+    -DBUILD_OSS=OFF \
+    -DBUILD_PELICAN=OFF
 
 cmake --build build-relay -j"${CPU_COUNT:-2}"
 cmake --install build-relay

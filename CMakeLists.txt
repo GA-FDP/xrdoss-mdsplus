@@ -13,6 +13,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 option(BUILD_CLIENT "Build the MDSplus fdp:// transport (libMdsIpFDP.so)" ON)
 option(BUILD_RELAY  "Build the mdsip relay (libXrdHttpMdsip-5.so)" ON)
 option(BUILD_OSS    "Build the virtual-file plugin (libXrdOssMdsplus-5.so)" ON)
+option(BUILD_PELICAN "Build the MDSplus pelican:// thick-client transport (libMdsIpPELICAN.so)" ON)
 option(BUILD_TESTS  "Build tests" ON)
 
 # Tests span all three, so they pull in every dependency regardless of which
@@ -20,10 +21,10 @@ option(BUILD_TESTS  "Build tests" ON)
 if(BUILD_OSS OR BUILD_RELAY OR BUILD_TESTS)
     set(NEED_XROOTD ON)
 endif()
-if(BUILD_OSS OR BUILD_CLIENT OR BUILD_TESTS)
+if(BUILD_OSS OR BUILD_CLIENT OR BUILD_PELICAN OR BUILD_TESTS)
     set(NEED_MDSPLUS ON)
 endif()
-if(BUILD_CLIENT OR BUILD_TESTS)
+if(BUILD_CLIENT OR BUILD_PELICAN OR BUILD_TESTS)
     set(NEED_CURL ON)
 endif()
 
@@ -233,6 +234,31 @@ if(BUILD_CLIENT)
     list(APPEND INSTALL_TARGETS MdsIpFDP)
 endif()
 
+# The pelican:// thick-client transport. Same naming rule as libMdsIpFDP.so:
+# LoadIo() builds "MdsIp" + uppercased scheme, so the file must be named
+# libMdsIpPELICAN.so exactly. It answers MDSplus's file-I/O messages itself,
+# from Pelican over HTTPS; nothing in it evaluates TDI.
+if(BUILD_PELICAN)
+    add_library(MdsIpPELICAN MODULE
+        src/MdsIpPelican.cc
+        src/MdsipCall.cc
+        src/HttpTunnel.cc
+        src/PelicanPath.cc
+        src/MdsioServer.cc
+        src/PelicanSource.cc
+    )
+    target_include_directories(MdsIpPELICAN PRIVATE src ${MDSPLUS_INCLUDE_DIR})
+    target_link_directories(MdsIpPELICAN PRIVATE ${MDSPLUS_LIB_DIR})
+    target_link_libraries(MdsIpPELICAN CURL::libcurl MdsIpShr)
+    set_target_properties(MdsIpPELICAN PROPERTIES PREFIX "lib" OUTPUT_NAME "MdsIpPELICAN")
+    # Only Io() (explicit default visibility) is exported.
+    set_target_properties(MdsIpPELICAN PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    if(APPLE)
+        set_target_properties(MdsIpPELICAN PROPERTIES SUFFIX ".dylib")
+    endif()
+    list(APPEND INSTALL_TARGETS MdsIpPELICAN)
+endif()
+
 include(GNUInstallDirs)
 if(INSTALL_TARGETS)
     install(TARGETS ${INSTALL_TARGETS} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
@@ -325,4 +351,23 @@ if(BUILD_TESTS)
     target_include_directories(test_httptunnel PRIVATE src ${DOCTEST_INCLUDE_DIR})
     target_link_libraries(test_httptunnel CURL::libcurl)
     add_test(NAME httptunnel COMMAND test_httptunnel)
+
+    add_executable(test_mdsipwire tests/test_mdsipwire.cpp)
+    target_include_directories(test_mdsipwire PRIVATE src ${DOCTEST_INCLUDE_DIR})
+    add_test(NAME mdsipwire COMMAND test_mdsipwire)
+
+    add_executable(test_pelicanpath tests/test_pelicanpath.cpp src/PelicanPath.cc)
+    target_include_directories(test_pelicanpath PRIVATE src ${DOCTEST_INCLUDE_DIR})
+    add_test(NAME pelicanpath COMMAND test_pelicanpath)
+
+    add_executable(test_mdsioserver tests/test_mdsioserver.cpp
+                   src/MdsioServer.cc src/PelicanPath.cc)
+    target_include_directories(test_mdsioserver PRIVATE src ${DOCTEST_INCLUDE_DIR})
+    add_test(NAME mdsioserver COMMAND test_mdsioserver)
+
+    add_executable(test_pelicansource tests/test_pelicansource.cpp
+                   src/PelicanSource.cc src/HttpTunnel.cc)
+    target_include_directories(test_pelicansource PRIVATE src ${DOCTEST_INCLUDE_DIR})
+    target_link_libraries(test_pelicansource CURL::libcurl)
+    add_test(NAME pelicansource COMMAND test_pelicansource)
 endif()
