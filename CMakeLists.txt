@@ -341,6 +341,15 @@ if(BUILD_TESTS)
     target_link_libraries(test_mdsipsession pthread)
     add_test(NAME mdsipsession COMMAND test_mdsipsession)
 
+    # Header-only against XRootD: XrdAccAuthorize is an abstract class, so the
+    # test needs no XRootD library. The plugin .so itself is built only in
+    # Containerfile.origin -- it ships in the origin image, not in any conda
+    # package, so no BUILD_* option is added for it.
+    add_executable(test_norename tests/test_norename.cpp src/NoRenameAuthz.cc)
+    target_include_directories(test_norename PRIVATE src ${XROOTD_INCLUDE_DIR}
+                               ${DOCTEST_INCLUDE_DIR})
+    add_test(NAME norename COMMAND test_norename)
+
     # Call framing is the client transport's riskiest logic -- it turns a byte
     # stream with arbitrary chunking into whole calls -- and needs no server.
     add_executable(test_mdsipcall tests/test_mdsipcall.cpp src/MdsipCall.cc)
