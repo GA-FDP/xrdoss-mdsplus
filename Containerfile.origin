@@ -161,13 +161,30 @@ RUN set -eux; \
     strings /usr/lib64/libstdc++.so.6 | grep -qF "$maxcxx" \
       || { echo "image libstdc++ does not provide $maxcxx"; exit 1; }
 
+# --- the append-only rename guard -----------------------------------------
+#
+# Not MDSplus: this repo builds the origin image, so every plugin the origin
+# loads is built here (see README). Header-only against XrdAcc plus XrdUtils
+# for logging. Built by hand like the others above. XrdOucPinLoader requires
+# the version symbol XrdAccAuthorizeObjAdd_ (XrdVersionPlugin.hh), so assert it
+# alongside the entry point.
+RUN set -eux; \
+    g++ -std=c++14 -O2 -fPIC -c -I/src/src -I/usr/include/xrootd \
+        /src/src/NoRenameAuthz.cc -o NoRenameAuthz.o; \
+    g++ -std=c++14 -O2 -fPIC -c -I/src/src -I/usr/include/xrootd \
+        /src/src/XrdAccNoRename.cc -o XrdAccNoRename.o; \
+    g++ -shared -o libXrdAccNoRename-5.so NoRenameAuthz.o XrdAccNoRename.o -lXrdUtils; \
+    nm -D --defined-only libXrdAccNoRename-5.so | grep -qw XrdAccAuthorizeObjAdd; \
+    nm -D --defined-only libXrdAccNoRename-5.so | grep -qw XrdAccAuthorizeObjAdd_; \
+    ! objdump -p libXrdAccNoRename-5.so | grep -E 'NEEDED.*(Mds|Tdi|Tree|ptd3d|curl)'
+
 # `--target build` still yields the artifact extractor, for anyone who wants the
 # bare .so files rather than the image.
 VOLUME /out
 # The base image sets an ENTRYPOINT of its own; override it or our CMD would be
 # handed to pelican-server as arguments.
 ENTRYPOINT ["/bin/sh", "-c"]
-CMD ["cp /build/libXrdOssMdsplus-5.so /build/libXrdHttpMdsip-5.so /out/ && ls -l /out/"]
+CMD ["cp /build/libXrdOssMdsplus-5.so /build/libXrdHttpMdsip-5.so /build/libXrdAccNoRename-5.so /out/ && ls -l /out/"]
 
 # --- the shipped image ------------------------------------------------------
 #
@@ -180,6 +197,7 @@ FROM ${PELICAN_BASE}
 
 COPY --from=build /build/libXrdOssMdsplus-5.so /plugins/libXrdOssMdsplus-5.so
 COPY --from=build /build/libXrdHttpMdsip-5.so  /plugins/libXrdHttpMdsip-5.so
+COPY --from=build /build/libXrdAccNoRename-5.so /plugins/libXrdAccNoRename-5.so
 
 # Re-declared: PELICAN_BASE, PELICAN_VERSION and PTDATA_VERSION are global
 # ARGs, declared before the first FROM. A global ARG is visible to FROM lines
@@ -194,7 +212,7 @@ ARG PTDATA_VERSION
 ARG PLUGIN_VERSION=0.0.0
 
 LABEL org.opencontainers.image.source="https://github.com/GA-FDP/xrdoss-mdsplus" \
-      org.opencontainers.image.description="Pelican origin with the GA-FDP MDSplus OSS plugin and the mdsip relay / PTData point endpoint" \
+      org.opencontainers.image.description="Pelican origin with the GA-FDP MDSplus OSS plugin, the mdsip relay / PTData point endpoint, and the append-only rename guard" \
       org.opencontainers.image.version="${PLUGIN_VERSION}" \
       org.fdp.plugin.version="${PLUGIN_VERSION}" \
       org.fdp.pelican.version="${PELICAN_VERSION}" \
@@ -213,4 +231,6 @@ RUN set -eux; \
     test -f /plugins/libXrdHttpMdsip-5.so; \
     nm -D --defined-only /plugins/libXrdHttpMdsip-5.so | grep -qw XrdHttpGetExtHandler; \
     nm -D --defined-only /plugins/libXrdOssMdsplus-5.so | grep -qw XrdOssAddStorageSystem2; \
+    test -f /plugins/libXrdAccNoRename-5.so; \
+    nm -D --defined-only /plugins/libXrdAccNoRename-5.so | grep -qw XrdAccAuthorizeObjAdd; \
     ! objdump -p /plugins/libXrdHttpMdsip-5.so | grep -E 'NEEDED.*(ptd3d|curl|fdpio|XrdCl|Mds|Tdi|Tree)'
