@@ -13,6 +13,14 @@ them:
 None of them evaluates anything: all delegate to MDSplus's own `mdsip` server,
 so the first is a path parser and a pipe and the other two are pipes.
 
+> **This repo also builds the production origin image, `ghcr.io/ga-fdp/fdp-origin`.**
+> `Containerfile.origin` and `.github/workflows/origin_image.yaml` live here, so
+> every plugin the origin loads is built here too, MDSplus-related or not: the
+> PTData point endpoint, and origin authorization plugins such as the
+> append-only rename guard. The name is historical. The known fix is to move the
+> origin image and its non-MDSplus plugins into a repo of their own; until then,
+> look here for anything compiled into the origin.
+
 The two server-side plugins load into a **stock** Pelican origin — no fork — by pointing
 `Xrootd.ConfigFile` at a fragment containing:
 
