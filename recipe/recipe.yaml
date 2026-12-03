@@ -86,10 +86,12 @@ outputs:
                 - otool -L $PREFIX/lib/libMdsIpFDP.dylib
                 - "! otool -L $PREFIX/lib/libMdsIpFDP.dylib | grep -qE 'libXrd'"
             - python test_transport.py
+          # A secret reaches the test as an environment variable but, unlike an
+          # env entry, is never rendered into the package (info/recipe, info/tests).
+          # Unset on forks and offline builds; the live tests then self-skip.
+          secrets:
+            - BEARER_TOKEN
           env:
-            # Empty when the secret is unavailable (forks, offline builds), in
-            # which case the live half self-skips and the offline half still runs.
-            BEARER_TOKEN: ${{ env.get("BEARER_TOKEN", default="") }}
             FDP_TEST_URL: ${{ env.get("FDP_TEST_URL", default="") }}
         requirements:
           run:
