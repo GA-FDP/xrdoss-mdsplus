@@ -2,22 +2,26 @@
 #include <doctest/doctest.h>
 
 #include <map>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "NoRenameAuthz.hh"
 
 namespace {
 
+using Call = std::pair<Access_Operation, std::string>;
+
 // Grants exactly what it is told to, per operation, and records every call.
 class FakeAuthz : public XrdAccAuthorize {
 public:
     std::map<Access_Operation, XrdAccPrivs> grants;
-    std::vector<Access_Operation> calls;
+    std::vector<Call> calls;  // (operation, path), in order
     int audits = 0, tests = 0;
 
-    XrdAccPrivs Access(const XrdSecEntity *, const char *, const Access_Operation op,
+    XrdAccPrivs Access(const XrdSecEntity *, const char *path, const Access_Operation op,
                        XrdOucEnv * = 0) override {
-        calls.push_back(op);
+        calls.emplace_back(op, path ? path : "");
         auto it = grants.find(op);
         return it == grants.end() ? XrdAccPriv_None : it->second;
     }
@@ -58,20 +62,24 @@ TEST_CASE("a modify token may rename") {
     FakeAuthz inner = modify();
     fdp::NoRenameAuthz guard(&inner);
     CHECK(guard.Access(nullptr, "/fdp-d3d/x", AOP_Rename) == XrdAccPriv_Rename);
+    // The delete check is on the rename's own source path.
+    REQUIRE(inner.calls.size() == 2);
+    CHECK(inner.calls[1] == Call{AOP_Delete, "/fdp-d3d/x"});
 }
 
 TEST_CASE("a rename the inner authorizer refuses stays refused, without asking about delete") {
     FakeAuthz inner;  // grants nothing
     fdp::NoRenameAuthz guard(&inner);
     CHECK(guard.Access(nullptr, "/fdp-d3d/x", AOP_Rename) == XrdAccPriv_None);
-    CHECK(inner.calls == std::vector<Access_Operation>{AOP_Rename});
+    CHECK(inner.calls == std::vector<Call>{{AOP_Rename, "/fdp-d3d/x"}});
 }
 
 TEST_CASE("every other operation is passed through unchanged") {
     FakeAuthz inner = createOnly();
     fdp::NoRenameAuthz guard(&inner);
     for (auto op : {AOP_Excl_Create, AOP_Mkdir, AOP_Excl_Insert, AOP_Stat, AOP_Read,
-                    AOP_Create, AOP_Update, AOP_Delete, AOP_Insert, AOP_Chmod}) {
+                    AOP_Create, AOP_Update, AOP_Delete, AOP_Insert, AOP_Chmod,
+                    AOP_Chown, AOP_Lock, AOP_Readdir}) {
         CHECK(guard.Access(nullptr, "/fdp-d3d/x", op) == inner.Access(nullptr, "/fdp-d3d/x", op));
     }
 }
