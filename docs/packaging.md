@@ -104,8 +104,13 @@ pass. The test re-execs itself with `LD_LIBRARY_PATH` and
 once at process start and clearing them in-process would not affect a later
 `dlopen` — the claim is that none is needed, so none may be inherited.
 
-**A live fetch**, skipped (loudly) without `BEARER_TOKEN`, since fork PRs cannot
-see repo secrets.
+**A live fetch** (`tests/live/test_live_fetch.py`) is not a package test. CI's
+`live` job installs the just-built `mdsip-fdp` from the job artifact and fetches
+`\ipmhd` (efit01, 198873) over `fdp://` with `BEARER_TOKEN` in its env. Upload
+waits for it. It lives outside the recipe because rattler-build renders a
+recipe test's `env:` entries into the package, which published the CI token
+twice in 2026-12. The build job sees no token at all. On fork PRs, which
+cannot see repo secrets, the live job skips with a warning.
 
 **Dependency shape**, from `NEEDED` entries — the client must not link XRootD,
 and the relay must not link MDSplus, those being the two claims that make the
