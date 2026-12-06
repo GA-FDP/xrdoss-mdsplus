@@ -73,12 +73,10 @@ jobs:
           run-install: false
 
       - name: Build conda packages
+        # No BEARER_TOKEN here, on purpose: the recipe tests are network-free,
+        # so nothing in this step can render the token into a package. The live
+        # fetch is the `live` job.
         env:
-          # Absent on pull requests from forks, which have no access to repo
-          # secrets. The live half of the transport test self-skips; the
-          # resolution half, which is what packaging can actually break, still
-          # runs.
-          BEARER_TOKEN: ${{ secrets.BEARER_TOKEN }}
           # Sibling ga-fdp packages live in staging until a bless promotes
           # them.
           EXTRA_CHANNEL: ga-fdp/label/staging
@@ -94,6 +92,99 @@ jobs:
           forbidden-values: |
             ${{ secrets.BEARER_TOKEN }}
             ${{ secrets.ANACONDA_API_TOKEN }}
+
+      - name: Keep the built packages for the live and publish jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: conda-${{ matrix.subdir }}
+          path: ~/outdir/${{ matrix.subdir }}/*.conda
+          if-no-files-found: error
+
+  live:
+    # The live fetch, outside the recipe: install the just-built mdsip-fdp from
+    # the artifact and read \ipmhd over fdp:// from the production origin. The
+    # only job that sees BEARER_TOKEN; it never builds or uploads.
+    if: "!startsWith(github.ref, 'refs/tags/release-')"
+    needs: build_and_test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - subdir: linux-64
+            os: ubuntu-latest
+          - subdir: osx-arm64
+            os: macos-15
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      # tests/ only: nothing from the source tree may stand in for the package.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tests/live
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: conda-${{ matrix.subdir }}
+          path: channel/${{ matrix.subdir }}
+
+      - uses: prefix-dev/setup-pixi@v0.8.1
+        with:
+          pixi-version: latest
+          run-install: false
+
+      - name: Live fetch over fdp://
+        env:
+          BEARER_TOKEN: ${{ secrets.BEARER_TOKEN }}
+          FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          if [ -z "$BEARER_TOKEN" ]; then
+            if [ "$FORK_PR" = true ]; then
+              echo "::warning::fork PR: no BEARER_TOKEN, live fetch skipped"
+              exit 0
+            fi
+            echo "::error::BEARER_TOKEN is unset, so the live fetch cannot run"
+            exit 1
+          fi
+          pixi exec rattler-index fs channel
+          f=$(ls channel/${{ matrix.subdir }}/mdsip-fdp-*.conda | head -1)
+          VERSION=$(basename "$f" | sed -E 's/^mdsip-fdp-([^-]+)-.*/\1/')
+          echo "mdsip-fdp ${VERSION}"
+          pixi exec \
+            -c "file://${PWD}/channel" -c ga-fdp/label/staging -c ga-fdp -c conda-forge \
+            -s python -s mdsplus -s "mdsip-fdp ==${VERSION}" \
+            -- python tests/live/test_live_fetch.py
+
+  publish:
+    # Only after the live fetch passed on both platforms: a broken transport
+    # never reaches staging.
+    if: startsWith(github.ref, 'refs/tags/staging-')
+    needs: [build_and_test, live]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: conda-linux-64
+          path: ~/outdir/linux-64
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: conda-osx-arm64
+          path: ~/outdir/osx-arm64
+
+      - uses: prefix-dev/setup-pixi@v0.8.1
+        with:
+          pixi-version: latest
+          run-install: false
+
+      - name: Install rattler-build
+        run: pixi global install rattler-build
 
       - name: The built version must match the tag
         # The version comes from `git describe`, which picks ONE tag when a
@@ -114,6 +205,15 @@ jobs:
           printf 'ARTIFACTS<<EOF\n%s\nEOF\n' "$(printf '%s\n' "${built[@]}")" >> $GITHUB_ENV
           echo "version ${VERSION}: ${#built[@]} artifact(s)"
 
+      - name: Scan the packages for tokens
+        # Again, on the exact bytes about to be uploaded.
+        uses: GA-FDP/.github/actions/scan-packages@ff8c24cb1519dab4c66740f880ee3fbdb9352ca3 # scan-packages v1
+        with:
+          packages: ~/outdir
+          forbidden-values: |
+            ${{ secrets.BEARER_TOKEN }}
+            ${{ secrets.ANACONDA_API_TOKEN }}
+
       - name: Upload to staging
         if: startsWith(github.ref, 'refs/tags/staging-')
         run: |
@@ -130,8 +230,8 @@ jobs:
       - name: Retire the superseded staging candidates
         # AFTER the upload, never before. DELETES NOTHING: the old candidate
         # is downloaded, checksum-verified and moved to the `attic` label.
-        # Once per version, from the linux leg; the macOS leg uploads alongside.
-        if: startsWith(github.ref, 'refs/tags/staging-') && matrix.subdir == 'linux-64'
+        # Once per version, after both platforms are up.
+        if: startsWith(github.ref, 'refs/tags/staging-')
         env:
           ANACONDA_API_TOKEN: ${{ secrets.ANACONDA_API_TOKEN }}
         run: |
@@ -142,7 +242,7 @@ jobs:
           done
 
       - name: Keep the retired bytes off-channel
-        if: always() && startsWith(github.ref, 'refs/tags/staging-') && matrix.subdir == 'linux-64'
+        if: always() && startsWith(github.ref, 'refs/tags/staging-')
         uses: actions/upload-artifact@v4
         with:
           name: retired-staging-candidates

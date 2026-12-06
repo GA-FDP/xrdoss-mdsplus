@@ -85,14 +85,10 @@ outputs:
               else:
                 - otool -L $PREFIX/lib/libMdsIpFDP.dylib
                 - "! otool -L $PREFIX/lib/libMdsIpFDP.dylib | grep -qE 'libXrd'"
+            # No network and no credential: the live fetch is CI's live job
+            # (tests/live/), because recipe-test env entries are rendered into
+            # the package.
             - python test_transport.py
-          # A secret reaches the test as an environment variable but, unlike an
-          # env entry, is never rendered into the package (info/recipe, info/tests).
-          # Unset on forks and offline builds; the live tests then self-skip.
-          secrets:
-            - BEARER_TOKEN
-          env:
-            FDP_TEST_URL: ${{ env.get("FDP_TEST_URL", default="") }}
         requirements:
           run:
             - python
@@ -120,8 +116,8 @@ outputs:
         tunnelled to an mdsip server behind a Pelican origin, which produces
         every byte returned -- nothing is interpreted or reimplemented here.
 
-        Authenticates with a bearer token from $BEARER_TOKEN or ~/.fdp/token,
-        the same precedence the fdp CLI uses.
+        Authenticates with the same bearer token, and the same precedence
+        (environment, then ~/.fdp/token), as the fdp CLI.
       repository: https://github.com/GA-FDP/xrdoss-mdsplus
 
   # --------------------------------------------------------------------------
