@@ -131,6 +131,34 @@ def test_closing_every_tree_drops_the_session_and_reopening_starts_cold(fed, tmp
     assert fed.requests["/ns/codes/ptop/ptop_042.tree"] == 2
 
 
+def test_a_reconnect_reuses_the_connection_and_the_cache_choice(fed, tmp_path):
+    r = run(fed, [{"read": ["ptop", 42, "sig"]},
+                  {"close_all": None},
+                  {"read": ["ptop", 44, "sig"]}], tmp_path)
+    assert r == [{"ok": [1.5, 2.5, 3.5]}, {"ok": "closed"}, {"ok": [10.0, 20.0, 30.0]}]
+    # One tree per shot is the common pipeline shape: no discovery and no new
+    # connection per tree.
+    assert fed.discovery == {"well-known": 1, "director": 1}
+    assert len({addr[1] for _, addr in fed.peers}) == 1
+
+
+def test_a_forked_child_does_not_take_the_connection_its_parent_parked(fed, tmp_path):
+    marks = {}
+    at_sync(tmp_path, "prefork", lambda: marks.__setitem__("pre", len(fed.peers)))
+    r = run(fed, [{"read": ["ptop", 42, "sig"]},
+                  {"close_all": None},          # parks the parent's connection
+                  {"sync": "prefork"},
+                  {"fork_read": ["ptop", 44, "sig"]},
+                  {"read": ["ptop", 44, "dim_of(sig)"]}], tmp_path)
+    assert r[3] == {"ok": [10.0, 20.0, 30.0]}
+    assert r[4] == {"ok": [0.0, 1.0, 2.0]}
+    parent_ports = {addr[1] for _, addr in fed.peers[:marks["pre"]]}
+    child = [addr[1] for obj, addr in fed.peers[marks["pre"]:]
+             if obj.startswith("/ns/shots/ptop/ptop_044.tree")]
+    assert parent_ports and child
+    assert child[0] not in parent_ports
+
+
 def test_token_is_reread_after_a_401(fed, tmp_path):
     t = rotate_token(fed, tmp_path, "t2")
     r = run(fed, [{"read": ["ptop", 42, "sig"]},

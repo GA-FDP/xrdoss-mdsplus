@@ -17,8 +17,14 @@ namespace fdp {
 //
 // The director is asked once which cache to use; after that every request goes
 // straight to that cache with the bearer token, on one kept-alive curl easy
-// handle. No threads and no static state: the xrdcl-pelican fork hang came
-// from exactly those, so this class must never grow either.
+// handle. When a source is destroyed (its MDSplus connection closed, i.e. its
+// last tree closed) the handle and the cache choice are parked for the next
+// source of the same federation in this process, so a pipeline that opens one
+// tree per shot does not pay a DNS lookup, TLS handshake and director round
+// trip per tree. That parking slot is the only static state: one atomic
+// pointer tagged with the owning pid, no locks and no threads, because the
+// xrdcl-pelican fork hang came from exactly those. A forked child never uses
+// what its parent parked.
 class PelicanSource : public FileSource {
 public:
     explicit PelicanSource(const std::string &federation);   // "host[:port]"

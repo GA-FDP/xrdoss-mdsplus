@@ -4,9 +4,12 @@
 #include <curl/curl.h>
 
 #include <algorithm>
+#include <atomic>
+#include <new>
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
+#include <unistd.h>
 
 namespace fdp {
 
@@ -136,11 +139,52 @@ bool SchemeAllowed(const std::string &scheme, const std::string &federation) {
     return host == "127.0.0.1" || host == "localhost" || host == "::1";
 }
 
+namespace {
+
+// A closed source's connection, waiting for the next source in this process.
+struct Parked {
+    pid_t pid;
+    std::string federation;
+    CURL *curl;
+    std::string director;
+    std::string cache;
+};
+
+std::atomic<Parked *> g_parked(0);
+
+// Frees a parked entry. Its handle is cleaned up only by the process that
+// parked it: in a forked child the handle shares the parent's sockets and TLS
+// state, so it is leaked untouched, as AbandonConnectionsAfterFork does.
+void Discard(Parked *p) {
+    if (!p) return;
+    if (p->pid == getpid() && p->curl) curl_easy_cleanup(p->curl);
+    delete p;
+}
+
+}  // namespace
+
 PelicanSource::PelicanSource(const std::string &federation)
-    : curl_(0), federation_(federation), token_(FindBearerToken()), cached_bytes_(0) {}
+    : curl_(0), federation_(federation), token_(FindBearerToken()), cached_bytes_(0) {
+    Parked *p = g_parked.exchange(0);
+    if (p && p->pid == getpid() && p->federation == federation_) {
+        curl_ = p->curl;
+        director_ = p->director;
+        cache_ = p->cache;
+        p->curl = 0;
+    }
+    Discard(p);
+}
 
 PelicanSource::~PelicanSource() {
-    if (curl_) curl_easy_cleanup(curl_);
+    if (!curl_) return;
+    Parked *p = new (std::nothrow) Parked();
+    if (!p) { curl_easy_cleanup(curl_); return; }
+    p->pid = getpid();
+    p->federation = federation_;
+    p->curl = curl_;
+    p->director = director_;
+    p->cache = cache_;
+    Discard(g_parked.exchange(p));
 }
 
 void PelicanSource::AbandonConnectionsAfterFork() { curl_ = 0; }

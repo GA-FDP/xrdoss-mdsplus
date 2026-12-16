@@ -28,6 +28,7 @@ class Federation:
         self.ranges = Counter()         # cache GETs by (object path, Range header)
         self.peers = []                 # every cache GET, in order: (object path, client address)
         self.unauthorized = 0
+        self.discovery = Counter()      # well-known and director GETs: "well-known" / "director"
         self._cache = _serve(self._cache_handler())
         self.cache_origin = "http://127.0.0.1:%d" % self._cache.server_address[1]
         self._fed = _serve(self._fed_handler())
@@ -46,6 +47,7 @@ class Federation:
             def do_GET(self):
                 path = urllib.parse.urlsplit(self.path).path
                 if path == "/.well-known/pelican-configuration":
+                    fed.discovery["well-known"] += 1
                     body = json.dumps({"director_endpoint": "http://%s/director/" % fed.host}).encode()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
@@ -53,6 +55,7 @@ class Federation:
                     self.end_headers()
                     self.wfile.write(body)
                 elif path.startswith("/director/"):
+                    fed.discovery["director"] += 1
                     obj = path[len("/director"):]
                     self.send_response(307)
                     self.send_header("Location", fed.cache_origin + obj + "?authz=from-director")
