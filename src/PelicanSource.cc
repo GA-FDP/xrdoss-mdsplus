@@ -84,6 +84,11 @@ std::string OriginOf(const std::string &url) {
     return e == std::string::npos ? url : url.substr(0, e);
 }
 
+std::string OriginOverride() {
+    const char *s = std::getenv("FDP_PELICAN_ORIGIN");
+    return (s && *s) ? OriginOf(s) : std::string();
+}
+
 int64_t ContentRangeTotal(const std::string &v) {
     const size_t slash = v.rfind('/');
     if (slash == std::string::npos || slash + 1 >= v.size()) return -1;
@@ -209,6 +214,16 @@ PelicanSource::CacheResult PelicanSource::EnsureCache(const std::string &path,
     if (!SchemeAllowed(scheme, federation_)) {
         error = "refusing " + scheme + " for federation " + federation_ + ": https required";
         return kCacheError;
+    }
+    const std::string pinned = OriginOverride();
+    if (!pinned.empty()) {
+        if (pinned.compare(0, scheme.size() + 3, scheme + "://") != 0 ||
+            !SchemeAllowed(scheme, HostPortOf(pinned))) {
+            error = "FDP_PELICAN_ORIGIN " + pinned + " is not " + scheme;
+            return kCacheError;
+        }
+        cache_ = pinned;
+        return kCacheOk;
     }
     Response r;
     if (director_.empty()) {

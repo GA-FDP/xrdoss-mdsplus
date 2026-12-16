@@ -55,6 +55,15 @@ TEST_CASE("https unless the test override asks for http") {
     CHECK(PelicanScheme() == "http");
 }
 
+TEST_CASE("FDP_PELICAN_ORIGIN pins the server and drops any path") {
+    {
+        ScopedEnv e("FDP_PELICAN_ORIGIN", 0);
+        CHECK(OriginOverride() == "");
+    }
+    ScopedEnv e("FDP_PELICAN_ORIGIN", "https://origin.example.org:8443/fdp-d3d");
+    CHECK(OriginOverride() == "https://origin.example.org:8443");
+}
+
 TEST_CASE("reading a file that was never opened fails cleanly") {
     PelicanSource src("127.0.0.1:1");
     std::string out, error;
