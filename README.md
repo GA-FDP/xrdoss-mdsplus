@@ -378,6 +378,10 @@ range reads through the federation's director and an OSDF cache.
   change inside a running process, so a job that outlives its token (24 h OAuth
   tokens) must be restarted.
 - `FDP_TUNNEL_CAINFO` points at a CA bundle, as for the fdp:// transport.
+- `FDP_PELICAN_ORIGIN=https://host:port` skips the director and reads every
+  object from that server, normally the origin. The federation never sends
+  clients there itself, because the origin does not offer direct reads; use it
+  for benchmarks and for clients next to the origin.
 - Read-only: opening for edit or create fails.
 - Nodes whose TDI calls `PTDATA2` need ptdata's TDI functions on `MDS_PATH`,
   because thick-client TDI runs here, not on a server. `fdp://` evaluates them

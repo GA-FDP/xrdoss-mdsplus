@@ -69,6 +69,8 @@ private:
 std::string PelicanScheme();   // FDP_PELICAN_SCHEME (tests only) or "https"
 std::string ParseDirectorEndpoint(const std::string &json);
 std::string OriginOf(const std::string &url);
+// FDP_PELICAN_ORIGIN: read every object from this server, skipping the director.
+std::string OriginOverride();
 int64_t ContentRangeTotal(const std::string &value);
 int64_t ContentRangeStart(const std::string &value);   // -1 if absent or invalid
 // https always; http only for a loopback federation host (127.0.0.1, localhost, ::1).
