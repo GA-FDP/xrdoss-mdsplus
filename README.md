@@ -372,7 +372,7 @@ range reads through the federation's director and an OSDF cache.
 - Caches and the learned order live per MDSplus connection, which closes when
   the last open tree closes, so a script that opens and closes trees one at a
   time relearns them each time. The HTTPS connection and the director's cache
-  choice do survive: they are parked for the next connection to the same
+  choices (one per namespace, such as `/fdp-d3d`) do survive: they are parked for the next connection to the same
   federation in the same process (never in a forked child), so one tree per
   shot costs no DNS lookup, TLS handshake or director round trip per tree.
 - The token is `$BEARER_TOKEN`, else `~/.fdp/token`. After a 401 it is looked

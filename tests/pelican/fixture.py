@@ -4,6 +4,8 @@ One server answers the well-known document and acts as the director (a 307 to
 the cache, with an authz query the plugin must not keep). The other is the
 cache: Range requests, 206 with Content-Range, 404 for missing objects, and 401
 unless the bearer token matches `token` (which a test may change mid-run).
+A second cache serves only the /ns2 namespace, and the first one does not
+serve it: the director sends /ns2 objects to the second.
 """
 import http.server
 import json
@@ -29,13 +31,15 @@ class Federation:
         self.peers = []                 # every cache GET, in order: (object path, client address)
         self.unauthorized = 0
         self.discovery = Counter()      # well-known and director GETs: "well-known" / "director"
-        self._cache = _serve(self._cache_handler())
+        self._cache = _serve(self._cache_handler(lambda obj: not obj.startswith("/ns2/")))
         self.cache_origin = "http://127.0.0.1:%d" % self._cache.server_address[1]
+        self._cache2 = _serve(self._cache_handler(lambda obj: obj.startswith("/ns2/")))
+        self.cache2_origin = "http://127.0.0.1:%d" % self._cache2.server_address[1]
         self._fed = _serve(self._fed_handler())
         self.host = "127.0.0.1:%d" % self._fed.server_address[1]
 
     def close(self):
-        for srv in (self._fed, self._cache):
+        for srv in (self._fed, self._cache, self._cache2):
             srv.shutdown()
             srv.server_close()
 
@@ -58,7 +62,8 @@ class Federation:
                     fed.discovery["director"] += 1
                     obj = path[len("/director"):]
                     self.send_response(307)
-                    self.send_header("Location", fed.cache_origin + obj + "?authz=from-director")
+                    cache = fed.cache2_origin if obj.startswith("/ns2/") else fed.cache_origin
+                    self.send_header("Location", cache + obj + "?authz=from-director")
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                 else:
@@ -67,7 +72,7 @@ class Federation:
                     self.end_headers()
         return Handler
 
-    def _cache_handler(fed):
+    def _cache_handler(fed, serves):
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"   # keep-alive, like a real cache
 
@@ -94,7 +99,7 @@ class Federation:
                     fed.unauthorized += 1
                     return self._send(401)
                 fs = os.path.join(fed.root, obj.lstrip("/"))
-                if not os.path.isfile(fs):
+                if not serves(obj) or not os.path.isfile(fs):
                     return self._send(404)
                 with open(fs, "rb") as f:
                     data = f.read()

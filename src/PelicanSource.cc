@@ -147,8 +147,14 @@ struct Parked {
     std::string federation;
     CURL *curl;
     std::string director;
-    std::string cache;
+    std::map<std::string, std::string> caches;
 };
+
+// "/fdp-d3d/archives/x" -> "/fdp-d3d"
+std::string NamespaceOf(const std::string &path) {
+    const size_t e = path.find('/', 1);
+    return e == std::string::npos ? path : path.substr(0, e);
+}
 
 std::atomic<Parked *> g_parked(0);
 
@@ -169,7 +175,7 @@ PelicanSource::PelicanSource(const std::string &federation)
     if (p && p->pid == getpid() && p->federation == federation_) {
         curl_ = p->curl;
         director_ = p->director;
-        cache_ = p->cache;
+        caches_.swap(p->caches);
         p->curl = 0;
     }
     Discard(p);
@@ -183,7 +189,7 @@ PelicanSource::~PelicanSource() {
     p->federation = federation_;
     p->curl = curl_;
     p->director = director_;
-    p->cache = cache_;
+    p->caches.swap(caches_);
     Discard(g_parked.exchange(p));
 }
 
@@ -256,8 +262,12 @@ bool PelicanSource::Fetch(const std::string &url, bool auth, int64_t lo, int64_t
 }
 
 PelicanSource::CacheResult PelicanSource::EnsureCache(const std::string &path,
-                                                      std::string &error) {
-    if (!cache_.empty()) return kCacheOk;
+                                                      std::string &cache, std::string &error) {
+    const std::map<std::string, std::string>::const_iterator known = caches_.find(NamespaceOf(path));
+    if (known != caches_.end()) {
+        cache = known->second;
+        return kCacheOk;
+    }
     const std::string scheme = PelicanScheme();
     if (!SchemeAllowed(scheme, federation_)) {
         error = "refusing " + scheme + " for federation " + federation_ + ": https required";
@@ -270,7 +280,7 @@ PelicanSource::CacheResult PelicanSource::EnsureCache(const std::string &path,
             error = "FDP_PELICAN_ORIGIN " + pinned + " is not " + scheme;
             return kCacheError;
         }
-        cache_ = pinned;
+        cache = pinned;
         return kCacheOk;
     }
     Response r;
@@ -315,9 +325,11 @@ PelicanSource::CacheResult PelicanSource::EnsureCache(const std::string &path,
         error = "refusing " + scheme + " to non-loopback " + corigin;
         return kCacheError;
     }
-    // The cache is reduced to its origin and reused for every object; correct for
-    // OSDF, where caches serve the namespace at their root.
-    cache_ = corigin;
+    // The cache is reduced to its origin and reused for every object of the
+    // namespace; correct for OSDF, where caches serve the namespace at their root.
+    // Another namespace may be routed to another cache, so it asks again.
+    caches_[NamespaceOf(path)] = corigin;
+    cache = corigin;
     return kCacheOk;
 }
 
@@ -325,14 +337,15 @@ bool PelicanSource::GetRange(const std::string &path, int64_t lo, int64_t hi,
                              Response &r, std::string &error) {
     bool reread_token = false, asked_director_again = false;
     for (;;) {
-        const CacheResult cr = EnsureCache(path, error);
+        std::string cache;
+        const CacheResult cr = EnsureCache(path, cache, error);
         if (cr == kCacheError) return false;
         if (cr == kCacheMissing) {   // the director does not know the object
             r.status = 404;
             r.body.clear();
             return true;
         }
-        if (Fetch(cache_ + path, true, lo, hi, std::max<size_t>(static_cast<size_t>(hi - lo + 1), kSmallLimit), r, error)) {
+        if (Fetch(cache + path, true, lo, hi, std::max<size_t>(static_cast<size_t>(hi - lo + 1), kSmallLimit), r, error)) {
             if (r.status == 401 || r.status == 403) {
                 if (reread_token) {
                     error = "cache refused the bearer token for " + path +
@@ -358,7 +371,7 @@ bool PelicanSource::GetRange(const std::string &path, int64_t lo, int64_t hi,
             }
         }
         if (asked_director_again) return false;
-        cache_.clear();   // the cache may be gone; let the director pick again
+        caches_.erase(NamespaceOf(path));   // the cache may be gone; let the director pick again
         asked_director_again = true;
     }
 }
