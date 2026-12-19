@@ -5,6 +5,7 @@ Needs a build (pixi run build) so build/libMdsIpPELICAN.so exists.
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import threading
@@ -40,7 +41,7 @@ def fed(trees):
     f.close()
 
 
-def run(fed, steps, tmp_path, token="t1"):
+def run(fed, steps, tmp_path, token="t1", search=SEARCH):
     home = tmp_path / "home"
     (home / ".fdp").mkdir(parents=True, exist_ok=True)
     (home / ".fdp" / "token").write_text(token + "\n")
@@ -49,7 +50,7 @@ def run(fed, steps, tmp_path, token="t1"):
         HOME=str(home),
         FDP_PELICAN_SCHEME="http",
         LD_LIBRARY_PATH=str(PLUGIN_DIR) + os.pathsep + env.get("LD_LIBRARY_PATH", ""),
-        default_tree_path="pelican://%s::%s" % (fed.host, SEARCH),
+        default_tree_path="pelican://%s::%s" % (fed.host, search),
     )
     p = subprocess.run([sys.executable, str(HERE / "pelican" / "reader.py"),
                         json.dumps(steps), str(tmp_path)],
@@ -140,6 +141,22 @@ def test_a_reconnect_reuses_the_connection_and_the_cache_choice(fed, tmp_path):
     # connection per tree.
     assert fed.discovery == {"well-known": 1, "director": 1}
     assert len({addr[1] for _, addr in fed.peers}) == 1
+
+
+def test_a_reused_cache_choice_does_not_hide_another_namespace(fed, tmp_path):
+    # ptop shot 77 exists only under /ns2, which the first namespace's cache does not serve.
+    src, dst = pathlib.Path(fed.root) / "ns" / "shots" / "ptop", pathlib.Path(fed.root) / "ns2" / "shots" / "ptop"
+    dst.mkdir(parents=True, exist_ok=True)
+    for ext in ("tree", "characteristics", "datafile"):
+        shutil.copyfile(src / ("ptop_044." + ext), dst / ("ptop_077." + ext))
+    r = run(fed, [{"read": ["ptop", 42, "sig"]},
+                  {"close_all": None},
+                  {"read": ["ptop", 77, "sig"]}], tmp_path,
+            search="/ns/codes/~t|/ns/shots/~t|/ns2/shots/~t")
+    assert r == [{"ok": [1.5, 2.5, 3.5]}, {"ok": "closed"}, {"ok": [10.0, 20.0, 30.0]}]
+    # One director question per namespace, and no wasted request at the wrong cache.
+    assert fed.discovery == {"well-known": 1, "director": 2}
+    assert fed.requests["/ns2/shots/ptop/ptop_077.tree"] == 1
 
 
 def test_a_forked_child_does_not_take_the_connection_its_parent_parked(fed, tmp_path):

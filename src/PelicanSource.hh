@@ -56,7 +56,7 @@ private:
 
     bool Fetch(const std::string &url, bool auth, int64_t lo, int64_t hi, size_t limit,
                Response &r, std::string &error);
-    CacheResult EnsureCache(const std::string &path, std::string &error);
+    CacheResult EnsureCache(const std::string &path, std::string &cache, std::string &error);
     bool GetRange(const std::string &path, int64_t lo, int64_t hi,
                   Response &r, std::string &error);
     void Remember(const std::string &path, int64_t block, const std::string &bytes);
@@ -64,7 +64,7 @@ private:
     CURL *curl_;
     std::string federation_;
     std::string director_;
-    std::string cache_;
+    std::map<std::string, std::string> caches_;   // namespace -> cache origin
     std::string token_;
     std::map<std::string, int64_t> sizes_;
     std::set<std::string> missing_;
