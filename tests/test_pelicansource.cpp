@@ -64,6 +64,16 @@ TEST_CASE("FDP_PELICAN_ORIGIN pins the server and drops any path") {
     CHECK(OriginOverride() == "https://origin.example.org:8443");
 }
 
+TEST_CASE("FDP_PELICAN_ORIGIN without a scheme is an error, not ignored") {
+    ScopedEnv e("FDP_PELICAN_ORIGIN", "origin.example.org:8443");
+    CHECK(OriginOverride() == "origin.example.org:8443");
+    PelicanSource src("127.0.0.1:1");
+    int64_t size = 0;
+    std::string error;
+    CHECK(src.Open("/ns/t_001.tree", size, error) == FileSource::kError);
+    CHECK(error.find("FDP_PELICAN_ORIGIN origin.example.org:8443 is not https") != std::string::npos);
+}
+
 TEST_CASE("reading a file that was never opened fails cleanly") {
     PelicanSource src("127.0.0.1:1");
     std::string out, error;

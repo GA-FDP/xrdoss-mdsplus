@@ -86,7 +86,11 @@ std::string OriginOf(const std::string &url) {
 
 std::string OriginOverride() {
     const char *s = std::getenv("FDP_PELICAN_ORIGIN");
-    return (s && *s) ? OriginOf(s) : std::string();
+    if (!s || !*s) return std::string();
+    // A value without a scheme is returned as is, so the caller rejects it
+    // instead of quietly reading through the caches.
+    const std::string o = OriginOf(s);
+    return o.empty() ? std::string(s) : o;
 }
 
 int64_t ContentRangeTotal(const std::string &v) {
