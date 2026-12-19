@@ -395,6 +395,42 @@ Tests: `pixi run test` (unit) and
 against a local fake federation). `tests/integration/check_pelican_live.py`
 compares against `fdp://` in production.
 
+## pelicanthin:// thin client (`mdsip-pelican`)
+
+Code written for an MDSplus server (`Connection(...)`, the thin client) can
+read the same trees with nothing running on the origin:
+
+    from MDSplus import Connection
+    c = Connection("pelicanthin://d3d")      # or pelicanthin://cmod
+    c.openTree("efit01", 198873)
+    c.get(r"\ipmhd").data()
+
+There is no `libMdsIpPELICANTHIN`, so MDSplus runs `mdsip-client-pelicanthin`
+from `PATH` and speaks mdsip over its stdin and stdout. The helper runs
+`fdp -D <device> run mdsip -P local`: a private mdsip for this one connection,
+in the device's FDP environment. TDI runs there, and tree files come from
+Pelican through the thick client above. No port, no hosts file, and no server
+or relay on the origin.
+
+- The URL host is the FDP device (`fdp -D`). The client process needs no FDP
+  setup or token of its own; the helper's `fdp run` supplies both.
+- Needs `fdp` (fdp-core) installed next to the helper, in the same
+  environment. An `fdp` elsewhere on `PATH` is ignored: it may be another
+  environment's, or Graphviz's graph-layout `fdp`.
+- One process per `Connection`; it ends when the connection closes. Starting it
+  costs about half a second (`fdp run`), so reuse a connection across shots.
+- Values are identical to `fdp://`, which stays the default where an origin
+  runs the relay. Small reads are slower than over `fdp://`, because tree
+  files cross the network rather than results.
+- Environment variables such as `FDP_PELICAN_ORIGIN` (above) pass through to
+  the helper.
+- Device-specific TDI (C-Mod's functions and libraries, ptdata's `PTDATA2`)
+  must be installed in the helper's environment, since that is where TDI runs.
+
+Tests: `pixi run python -m pytest tests/test_pelicanthin.py` (hermetic, a
+stand-in `fdp` and the fake federation); `tests/live/test_live_pelicanthin.py`
+compares against `fdp://` in production, and runs in CI's live job.
+
 ## Sandboxing, which is not optional
 
 Both plugins end at the same place: a client-supplied TDI expression evaluated

@@ -157,6 +157,10 @@ outputs:
       - script:
           content:
             # LoadIo() builds "MdsIp" + "PELICAN": no version suffix.
+            # pelicanthin:// has no library on purpose: MDSplus falls back to
+            # running mdsip-client-pelicanthin from PATH.
+            - test -x $PREFIX/bin/mdsip-client-pelicanthin
+            - "! mdsip-client-pelicanthin 2>/dev/null"
             - if: linux
               then:
                 - test -f $PREFIX/lib/libMdsIpPELICAN.so

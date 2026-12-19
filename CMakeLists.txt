@@ -292,6 +292,13 @@ if(BUILD_CLIENT)
             DESTINATION ${CMAKE_INSTALL_DATADIR}/fdp/tdi)
 endif()
 
+# The pelicanthin:// thin client: MDSplus runs mdsip-client-<scheme> from PATH
+# for a scheme with no libMdsIp<SCHEME>, so the helper ships in bin/.
+if(BUILD_PELICAN)
+    install(PROGRAMS scripts/mdsip-client-pelicanthin
+            DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
 if(BUILD_TESTS)
     enable_testing()
     find_path(DOCTEST_INCLUDE_DIR NAMES doctest/doctest.h

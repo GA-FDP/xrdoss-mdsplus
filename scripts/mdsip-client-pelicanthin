@@ -1,0 +1,48 @@
+#!/bin/sh
+# Pelican thin client for MDSplus.
+#
+#   Connection("pelicanthin://<device>")      e.g. pelicanthin://d3d, pelicanthin://cmod
+#
+# MDSplus has no libMdsIpPELICANTHIN, so it runs this program instead, as
+# `mdsip-client-pelicanthin <host> mdsip-server-pelicanthin`, and speaks mdsip
+# over its stdin and stdout. It starts a private mdsip for this one connection
+# under the device's FDP environment: TDI runs here, and tree files come from
+# Pelican through mdsip-pelican. Nothing runs on the origin, and no port or
+# hosts file is involved. Needs the fdp CLI in the same environment (fdp-core).
+
+prog=mdsip-client-pelicanthin
+
+usage() {
+    cat >&2 <<EOF
+usage: $prog <device> [ignored]
+
+Started by MDSplus for Connection("pelicanthin://<device>"); not meant to be
+run by hand. <device> is an FDP device name, as for \`fdp -D\` (d3d, cmod, ...).
+EOF
+    exit 2
+}
+
+case "${1:-}" in
+    "" | -h | --help) usage ;;
+esac
+
+# MDSplus may pass host:port; only the host names the device.
+device=${1%%:*}
+case "$device" in
+    "" | -* | *[!A-Za-z0-9_.-]*)
+        echo "$prog: '$1' is not an FDP device name (pelicanthin://<device>)" >&2
+        exit 2 ;;
+esac
+
+# The fdp CLI from this environment only. An fdp found on PATH may be another
+# environment's, or Graphviz's graph-layout fdp. MDSplus starts us through
+# PATH, so $0 may have no directory part.
+self=$(command -v -- "$0" 2>/dev/null) || self=$0
+fdp=$(CDPATH= cd -- "$(dirname -- "$self")" 2>/dev/null && pwd)/fdp
+if [ ! -x "$fdp" ]; then
+    echo "$prog: the fdp CLI is not installed next to $self; install fdp-core in this environment" >&2
+    exit 127
+fi
+
+# stdout is the mdsip channel: anything else written there corrupts it.
+exec "$fdp" -D "$device" run mdsip -P local
