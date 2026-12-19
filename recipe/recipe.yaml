@@ -49,8 +49,17 @@ outputs:
         # in conda_build_config.yaml.
         - ${{ mdsplus_impl }}
         - libcurl
+      # libcurl's run_export floors run at the version built against, which
+      # outran the pyarrow chain that cmflib and toksearch pull in (8.24 vs a
+      # set that solves only on 8.23), leaving fdp-core unsolvable. The code uses
+      # only long-stable easy-API calls (newest: CURLOPT_PROTOCOLS_STR, 7.85),
+      # and libcurl.so.4 is ABI-stable across 8.x.
+      ignore_run_exports:
+        from_package:
+          - libcurl
       run:
         - ${{ mdsplus_impl }}
+        - libcurl >=8.0,<9
 
     tests:
       - script:
@@ -137,8 +146,12 @@ outputs:
       host:
         - ${{ mdsplus_impl }}
         - libcurl
+      ignore_run_exports:   # see mdsip-fdp
+        from_package:
+          - libcurl
       run:
         - ${{ mdsplus_impl }}
+        - libcurl >=8.0,<9
 
     tests:
       - script:
