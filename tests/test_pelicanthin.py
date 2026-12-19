@@ -64,6 +64,7 @@ def bin_with_helper(tmp_path, with_fdp=True):
     b = tmp_path / "bin"
     b.mkdir()
     shutil.copy2(HELPER, b / HELPER.name)
+    os.symlink(ENV_BIN / "mdsip", b / "mdsip")
     if with_fdp:
         fdp = b / "fdp"
         fdp.write_text(FAKE_FDP.format(args=tmp_path / "fdp-args"))
@@ -95,7 +96,7 @@ def test_reads_through_the_helper_with_the_device_from_the_url(fed, tmp_path):
                        timeout=120)
     assert p.returncode == 0, p.stderr
     assert p.stdout.strip().splitlines()[-1] == "[[1.5, 2.5, 3.5], [0.0, 1.0, 2.0]]"
-    assert (tmp_path / "fdp-args").read_text().strip() == "-D testdev run mdsip -P local"
+    assert (tmp_path / "fdp-args").read_text().strip() == "-D testdev run %s -P local" % (b / "mdsip")
 
 
 def helper(args, path):
@@ -116,14 +117,29 @@ def test_drops_a_port_from_the_host(tmp_path):
     b = bin_with_helper(tmp_path)
     (b / "fdp").write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" > \"{}\"\n".format(tmp_path / "fdp-args"))
     helper(["cmod:8000", "mdsip-server-pelicanthin"], b)
-    assert (tmp_path / "fdp-args").read_text().strip() == "-D cmod run mdsip -P local"
+    assert (tmp_path / "fdp-args").read_text().startswith("-D cmod run ")
 
 
 def test_without_fdp_it_says_so_on_stderr(tmp_path):
     p = helper(["d3d", "mdsip-server-pelicanthin"], bin_with_helper(tmp_path, with_fdp=False))
     assert p.returncode == 127
     assert p.stdout == ""
-    assert "fdp CLI is not installed next to" in p.stderr
+    assert "fdp is not installed next to" in p.stderr
+
+
+def test_runs_the_mdsip_beside_it_not_the_first_on_path(fed, tmp_path):
+    # A caller inside another environment has that environment's mdsip first.
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "mdsip").write_text("#!/bin/sh\ntouch \"{}\"\nexit 1\n".format(tmp_path / "wrong-mdsip"))
+    (other / "mdsip").chmod(0o755)
+    b = bin_with_helper(tmp_path)
+    env = env_for(fed, tmp_path, b)
+    env["PATH"] = os.pathsep.join([str(other), str(b), "/usr/bin", "/bin"])
+    p = subprocess.run([sys.executable, "-c", CLIENT, "pelicanthin://testdev"],
+                       env=env, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr
+    assert not (tmp_path / "wrong-mdsip").exists()
 
 
 def test_ignores_an_fdp_on_path_that_is_not_its_own(tmp_path):

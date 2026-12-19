@@ -34,15 +34,18 @@ case "$device" in
         exit 2 ;;
 esac
 
-# The fdp CLI from this environment only. An fdp found on PATH may be another
-# environment's, or Graphviz's graph-layout fdp. MDSplus starts us through
-# PATH, so $0 may have no directory part.
+# fdp and mdsip from this environment only. Whatever is first on PATH may be
+# another environment's (a caller inside `pixi run` elsewhere), and an fdp may
+# be Graphviz's graph-layout fdp. MDSplus starts us through PATH, so $0 may
+# have no directory part.
 self=$(command -v -- "$0" 2>/dev/null) || self=$0
-fdp=$(CDPATH= cd -- "$(dirname -- "$self")" 2>/dev/null && pwd)/fdp
-if [ ! -x "$fdp" ]; then
-    echo "$prog: the fdp CLI is not installed next to $self; install fdp-core in this environment" >&2
-    exit 127
-fi
+here=$(CDPATH= cd -- "$(dirname -- "$self")" 2>/dev/null && pwd)
+for tool in fdp mdsip; do
+    if [ ! -x "$here/$tool" ]; then
+        echo "$prog: $tool is not installed next to $self; install fdp-core in this environment" >&2
+        exit 127
+    fi
+done
 
 # stdout is the mdsip channel: anything else written there corrupts it.
-exec "$fdp" -D "$device" run mdsip -P local
+exec "$here/fdp" -D "$device" run "$here/mdsip" -P local
