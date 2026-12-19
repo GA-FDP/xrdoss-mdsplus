@@ -414,9 +414,9 @@ or relay on the origin.
 
 - The URL host is the FDP device (`fdp -D`). The client process needs no FDP
   setup or token of its own; the helper's `fdp run` supplies both.
-- Needs `fdp` (fdp-core) installed next to the helper, in the same
-  environment. An `fdp` elsewhere on `PATH` is ignored: it may be another
-  environment's, or Graphviz's graph-layout `fdp`.
+- Runs the `fdp` and `mdsip` installed next to it (fdp-core), never the first
+  ones on `PATH`: those may be another environment's (a caller inside
+  `pixi run` elsewhere), and an `fdp` may be Graphviz's graph-layout tool.
 - One process per `Connection`; it ends when the connection closes. Starting it
   costs about half a second (`fdp run`), so reuse a connection across shots.
 - Values are identical to `fdp://`, which stays the default where an origin
