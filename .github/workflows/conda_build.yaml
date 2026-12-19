@@ -156,6 +156,24 @@ jobs:
             -s python -s mdsplus -s "mdsip-fdp ==${VERSION}" \
             -- python tests/live/test_live_fetch.py
 
+      - name: Live parity, pelicanthin:// against fdp://
+        # The thin-client helper needs the fdp CLI and the d3d device beside it,
+        # so this installs the whole stack (fdp-core-latest) around the
+        # just-built packages.
+        env:
+          BEARER_TOKEN: ${{ secrets.BEARER_TOKEN }}
+        run: |
+          if [ -z "$BEARER_TOKEN" ]; then
+            echo "::warning::no BEARER_TOKEN, pelicanthin parity skipped"
+            exit 0
+          fi
+          f=$(ls channel/${{ matrix.subdir }}/mdsip-pelican-*.conda | head -1)
+          VERSION=$(basename "$f" | sed -E 's/^mdsip-pelican-([^-]+)-.*/\1/')
+          pixi exec \
+            -c "file://${PWD}/channel" -c ga-fdp/label/staging -c ga-fdp -c conda-forge \
+            -s fdp-core-latest -s "mdsip-fdp ==${VERSION}" -s "mdsip-pelican ==${VERSION}" \
+            -- python tests/live/test_live_pelicanthin.py
+
   publish:
     # Only after the live fetch passed on both platforms: a broken transport
     # never reaches staging.
